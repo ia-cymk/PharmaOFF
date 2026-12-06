@@ -1,0 +1,6 @@
+{
+  "name": "OfficineMap",
+  "description": "Assistant rapide d'emplacement des médicaments et de conseil comptoir pour stagiaires en pharmacie d'officine au Maroc.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
