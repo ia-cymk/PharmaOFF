@@ -339,11 +339,34 @@ export function loadPharmacyData(
 
     const validZoneIds = new Set(zones.map((z) => z.id));
     const fallbackZoneId = zones[0].id;
+    const rawLayoutVersion =
+      parsed.layout3d && typeof parsed.layout3d === 'object'
+        ? (parsed.layout3d as Record<string, unknown>).version
+        : undefined;
+    const needsV2DemoMigration = rawLayoutVersion !== 2;
+
+    const LEGACY_DEMO_LOCATION_MAP: Record<string, string> = {
+      'Comptoir 1 · Tiroir rapide 1 · Lettre D': 'Tiroir Comptoir 1 · Module vert · Lettre D',
+      'Comptoir 2 · Tiroir rapide 2 · Lettre S': 'Tiroir Comptoir 2 · Module vert · Lettre S',
+      'Comptoir 3 · Tiroir rapide 3 · Lettre S': 'Tiroir Comptoir 3 · Module vert · Lettre S',
+      'Comptoir 4 · Tiroir rapide 4 · Lettre F': 'Tiroir Comptoir 4 · Module vert · Lettre F',
+      'Bloc Arrière-Gauche · Étagère 1 · Lettre M': 'Bloc Arrière-Gauche · Niveau 1 (Plateau bas) · Lettre M',
+      'Linéaire Parapharmacie · Étagère 1 · Solaires': 'Linéaire Parapharmacie · Niveau 1 (Plateau bas) · Solaires',
+    };
 
     const medications = rawMeds
       .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
       .filter((m): m is Medication => m !== null)
-      .map((m) => (validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }));
+      .map((m) => {
+        const nextZone = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
+        if (needsV2DemoMigration && LEGACY_DEMO_LOCATION_MAP[nextZone.emplacementExact]) {
+          return {
+            ...nextZone,
+            emplacementExact: LEGACY_DEMO_LOCATION_MAP[nextZone.emplacementExact],
+          };
+        }
+        return nextZone;
+      });
 
     return {
       pharmacyName:
@@ -572,8 +595,8 @@ export function matchShelfIndex(zone: Zone, emplacementExact: string): number | 
   if (!normLoc) return 0;
 
   // 1. Check direct keyword + index match against zone.etageres labels first
-  // e.g. "Tiroir rapide 1" matches "Tiroirs rapides 1-4"
-  if (normLoc.includes('tiroir rapide')) {
+  // e.g. "Tiroir rapide 1" or "Tiroir Comptoir 1" matches "Tiroirs Comptoir 1-4"
+  if (normLoc.includes('tiroir rapide') || normLoc.includes('tiroir comptoir')) {
     const idx = zone.etageres.findIndex((e) => normalizeText(e).includes('tiroir'));
     if (idx !== -1) return Math.min(idx, maxShelves - 1);
   }

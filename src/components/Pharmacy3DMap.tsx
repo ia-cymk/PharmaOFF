@@ -24,6 +24,7 @@ import {
   getCameraViewForUnit,
   getFocusedUnitIds,
   getUnitZoneColor,
+  isGlassDisplayUnit,
   resolveMedication3DLocation,
   type AisleId,
   type CameraPresetId,
@@ -415,12 +416,16 @@ export function Pharmacy3DMap({
           const m = mat as THREE.MeshStandardMaterial;
           if (m.userData.origTransparent === undefined) {
             m.userData.origTransparent = m.transparent;
+            m.userData.origOpacity = m.opacity;
+            m.userData.origDepthWrite = m.depthWrite;
           }
+          const origOpacity =
+            typeof m.userData.origOpacity === 'number' ? m.userData.origOpacity : 1.0;
           const nextTransparent = isFaded ? true : Boolean(m.userData.origTransparent);
           const changed = m.transparent !== nextTransparent;
           m.transparent = nextTransparent;
-          m.opacity = isFaded ? 0.15 : 1.0;
-          m.depthWrite = !isFaded;
+          m.opacity = isFaded ? Math.min(0.15, origOpacity * 0.4) : origOpacity;
+          m.depthWrite = isFaded ? false : Boolean(m.userData.origDepthWrite);
           if (changed) {
             m.needsUpdate = true;
           }
@@ -435,29 +440,30 @@ export function Pharmacy3DMap({
           const isSelected = comp.key === selectedKey;
           const mat = comp.visualMaterial;
           const prevTransparent = mat.transparent;
+          const isAiryGlassBay = comp.baseTransparent && comp.baseOpacity < 0.25;
 
           if (isFaded && !isSelected && !isPulsing) {
             mat.transparent = true;
-            mat.opacity = 0.14;
+            mat.opacity = Math.min(0.14, comp.baseOpacity);
             mat.depthWrite = false;
             mat.color.copy(comp.baseColor);
             mat.emissive.copy(_zeroEmissive);
             mat.emissiveIntensity = 0;
             comp.highlightFrame.visible = false;
           } else if (isPulsing) {
-            mat.transparent = false;
-            mat.opacity = 1.0;
-            mat.depthWrite = true;
+            mat.transparent = isAiryGlassBay;
+            mat.opacity = isAiryGlassBay ? 0.46 + pulseWave * 0.24 : 1.0;
+            mat.depthWrite = !isAiryGlassBay;
             mat.color.copy(_highlightColor).lerp(_pulseColor, pulseWave * 0.65);
             mat.emissive.copy(_selectedEmissive).lerp(_pulseEmissive, pulseWave * 0.65);
-            mat.emissiveIntensity = 0.42 + pulseWave * 0.48;
+            mat.emissiveIntensity = 0.45 + pulseWave * 0.45;
             comp.highlightFrame.visible = true;
             comp.highlightFrameMat.color.copy(_highlightColor).lerp(_pulseColor, pulseWave);
             comp.highlightFrameMat.opacity = 0.85 + pulseWave * 0.15;
           } else if (isSelected) {
-            mat.transparent = false;
-            mat.opacity = 1.0;
-            mat.depthWrite = true;
+            mat.transparent = isAiryGlassBay;
+            mat.opacity = isAiryGlassBay ? 0.48 : 1.0;
+            mat.depthWrite = !isAiryGlassBay;
             mat.color.copy(_highlightColor);
             mat.emissive.copy(_selectedEmissive);
             mat.emissiveIntensity = 0.35;
@@ -468,9 +474,9 @@ export function Pharmacy3DMap({
             mat.color.copy(comp.baseColor);
             mat.emissive.copy(_zeroEmissive);
             mat.emissiveIntensity = 0;
-            mat.opacity = comp.compartmentType === 'shelf' ? (comp.hasMeds ? 0.92 : 0.72) : 1.0;
-            mat.transparent = comp.compartmentType === 'shelf';
-            mat.depthWrite = comp.compartmentType !== 'shelf';
+            mat.opacity = comp.baseOpacity;
+            mat.transparent = comp.baseTransparent;
+            mat.depthWrite = comp.baseDepthWrite;
             comp.highlightFrame.visible = false;
           }
 
@@ -1139,7 +1145,7 @@ export function Pharmacy3DMap({
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                           }`}
                         >
-                          C{idx}
+                          Tir.{idx}
                           {count > 0 ? ` (${count})` : ''}
                         </button>
                       );
@@ -1156,6 +1162,10 @@ export function Pharmacy3DMap({
                         medCountsByCompartment[
                           makeCompartmentKey(selectedUnit.id, 'shelf', idx)
                         ] ?? 0;
+                      const shortShelfLabel =
+                        isGlassDisplayUnit(selectedUnit.type) && idx === 1
+                          ? 'Niv.1 Bas'
+                          : `Ét.${idx}`;
                       return (
                         <button
                           key={`s-${idx}`}
@@ -1167,7 +1177,7 @@ export function Pharmacy3DMap({
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                           }`}
                         >
-                          Ét.{idx}
+                          {shortShelfLabel}
                           {count > 0 ? ` (${count})` : ''}
                         </button>
                       );

@@ -25,16 +25,16 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
 
     const backLeft = layout.units.find((u) => u.id === 'arriere-gauche')!;
     const backRight = layout.units.find((u) => u.id === 'arriere-droite')!;
-    assert.equal(backLeft.shelvesCount, 4);
+    assert.equal(backLeft.shelvesCount, 6);
     assert.equal(backLeft.drawersCount, 2);
-    assert.equal(backRight.shelvesCount, 4);
+    assert.equal(backRight.shelvesCount, 6);
     assert.equal(backRight.drawersCount, 2);
     // Central passage gap between backLeft and backRight
     assert.ok(backLeft.position.x < -1);
     assert.ok(backRight.position.x > 1);
 
     const para = layout.units.find((u) => u.id === 'parapharmacie')!;
-    assert.equal(para.shelvesCount, 4);
+    assert.equal(para.shelvesCount, 6);
     assert.equal(para.drawersCount, 5);
     assert.ok(para.position.x < backLeft.position.x);
 
@@ -119,6 +119,19 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       }
     }
 
+    // Counter meds resolve to "Tiroir Comptoir 1..4"
+    const doliprane = MEDICATIONS.find((m) => m.id === 'doliprane-1000')!;
+    const resolvedDoli = resolveMedication3DLocation(doliprane, layout7)!;
+    assert.equal(resolvedDoli.unitId, 'comptoir');
+    assert.equal(resolvedDoli.compartmentType, 'unit');
+    assert.equal(resolvedDoli.compartmentIndex, 1);
+    assert.equal(resolvedDoli.label, 'Tiroir Comptoir 1');
+
+    // Parapharmacy / Back block level 1 resolves to "Niveau 1 (Plateau bas)"
+    const anthelios = MEDICATIONS.find((m) => m.id === 'anthelios-uvmune-400')!;
+    const resolvedAnthelios = resolveMedication3DLocation(anthelios, layout7)!;
+    assert.equal(resolvedAnthelios.label, 'Linéaire Parapharmacie · Niveau 1 (Plateau bas)');
+
     // Clamp shelf 7 -> 6 if layout reduced to 6 shelves
     const medOnShelf7 = {
       ...MEDICATIONS[0],
@@ -130,15 +143,25 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(clamped.compartmentIndex, 6);
   });
 
-  it('sanitizes partial/corrupt layout configs back to valid defaults', () => {
+  it('sanitizes partial/legacy v1 layout configs and upgrades shelvesCount to 6', () => {
     const sanitized = sanitizePharmacy3DLayout({
+      version: 1,
       parapharmacieDrawers: 4,
       placardsShelves: 6,
-      units: [{ id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' }],
+      units: [
+        { id: 'comptoir', name: 'Comptoir Principal', shelvesCount: 0, drawersCount: 4 },
+        { id: 'parapharmacie', name: 'Linéaire Parapharmacie', shelvesCount: 4, drawersCount: 4 },
+        { id: 'arriere-gauche', name: 'Bloc Arrière-Gauche', shelvesCount: 4, drawersCount: 2 },
+        { id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' },
+      ],
     });
+    assert.equal(sanitized.version, 2);
     assert.equal(sanitized.units.length, DEFAULT_PHARMACY_3D_LAYOUT.units.length);
     assert.equal(sanitized.parapharmacieDrawers, 4);
     assert.equal(sanitized.placardsShelves, 6);
+    assert.equal(sanitized.units.find((u) => u.id === 'comptoir')!.name, 'Comptoir (Module vert)');
+    assert.equal(sanitized.units.find((u) => u.id === 'parapharmacie')!.shelvesCount, 6);
+    assert.equal(sanitized.units.find((u) => u.id === 'arriere-gauche')!.shelvesCount, 6);
     const p3 = sanitized.units.find((u) => u.id === 'placard-3')!;
     assert.equal(p3.name, 'Placard Sirops Custom');
     assert.equal(p3.shelvesCount, 6);

@@ -173,6 +173,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     const frigoZone = ZONES.find((z) => z.id === 'frigo')!;
 
     assert.equal(matchShelfIndex(generalZone, 'Tiroir rapide 1 · Lettre D'), 4);
+    assert.equal(matchShelfIndex(generalZone, 'Tiroir Comptoir 1 · Module vert · Lettre D'), 4);
     assert.equal(matchShelfIndex(generalZone, 'Colonne 3 · Étagère 1 · Lettre P'), 2);
     assert.equal(matchShelfIndex(atbZone, 'Étagère 2 · Lettre F'), 1);
     assert.equal(matchShelfIndex(pommadesZone, 'Tiroir 3 · Lettre V'), 2);

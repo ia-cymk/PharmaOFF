@@ -78,7 +78,7 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 1,
+        version: 2,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
         units: cleanedUnits,
@@ -140,6 +140,11 @@ export function Layout3DStructureModal({
 
         {/* Scrollable Body */}
         <div className="space-y-5 overflow-y-auto p-5">
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] font-semibold leading-relaxed text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-100">
+            Comptoir : 3e caisson vert pomme (4 tiroirs empilés) · Parapharmacie &amp; 2 Blocs
+            Arrière : 6 niveaux (Plateau bas + 5 étagères verre) et tiroirs bas vert pomme.
+          </div>
+
           {/* Quick Structural Dimensions */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
@@ -147,7 +152,7 @@ export function Layout3DStructureModal({
                 Tiroirs Parapharmacie (bas)
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Sous les 4 longues étagères du linéaire gauche
+                Sous le plateau bas et les 5 étagères verre (6 niveaux)
               </p>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
                 {([4, 5] as const).map((count) => (

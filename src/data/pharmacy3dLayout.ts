@@ -55,7 +55,7 @@ export interface Furniture3DUnit {
 }
 
 export interface Pharmacy3DLayoutConfig {
-  version: 1;
+  version: 1 | 2;
   parapharmacieDrawers: 4 | 5;
   placardsShelves: 6 | 7;
   units: Furniture3DUnit[];
@@ -105,16 +105,16 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
     id: 'comptoir',
     label: 'Comptoir & Arrière',
     shortLabel: 'Comptoir',
-    position: { x: 0.2, y: 3.7, z: 8.5 },
-    target: { x: 0.0, y: 1.0, z: 2.3 },
+    position: { x: 0.55, y: 3.55, z: 8.35 },
+    target: { x: 0.2, y: 1.0, z: 2.35 },
     isolateAisle: 'comptoir',
   },
   {
     id: 'parapharmacie',
     label: 'Parapharmacie',
     shortLabel: 'Parapharma',
-    position: { x: -0.5, y: 2.85, z: 4.5 },
-    target: { x: -5.2, y: 1.1, z: 3.1 },
+    position: { x: -0.5, y: 2.95, z: 4.5 },
+    target: { x: -5.2, y: 1.15, z: 3.1 },
     isolateAisle: 'parapharmacie',
   },
   {
@@ -155,12 +155,12 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
   {
     id: 'marker-comptoir',
     text: 'COMPTOIR',
-    subtext: '4 unités rapides',
+    subtext: 'Module vert · 4 tiroirs',
     position: { x: 0.0, y: 0.016, z: 5.05 },
     rotationY: 0,
-    width: 2.6,
+    width: 2.8,
     depth: 0.68,
-    accentColor: '#047857',
+    accentColor: '#65A30D',
   },
   {
     id: 'marker-entree',
@@ -175,10 +175,10 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
   {
     id: 'marker-parapharmacie',
     text: 'PARAPHARMACIE',
-    subtext: 'Espace gauche',
+    subtext: '6 niveaux · Tiroirs verts',
     position: { x: -4.25, y: 0.016, z: 3.1 },
     rotationY: Math.PI / 2,
-    width: 2.7,
+    width: 2.85,
     depth: 0.64,
     accentColor: '#BE185D',
   },
@@ -215,19 +215,20 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
 ];
 
 export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
-  version: 1,
+  version: 2,
   parapharmacieDrawers: 5,
   placardsShelves: 7,
   units: [
-    // A. Zone Comptoir (avant) : 1 comptoir principal avec 4 unités/tiroirs-étagères
+    // A. Zone Comptoir (avant) : 4 caissons visuels, seul le 3e module vert contient 4 tiroirs empilés
     {
       id: 'comptoir',
-      name: 'Comptoir Principal',
+      name: 'Comptoir (Module vert)',
       shortLabel: 'Comptoir',
       type: 'counter',
       aisle: 'comptoir',
       zoneId: 'general-az',
-      sortingRule: 'Fortes rotations comptoir (Doliprane, Spasfon, Smecta, Fervex)',
+      sortingRule:
+        '3e caisson vert pomme : 4 tiroirs empilés de haut en bas (Tiroir Comptoir 1 à 4) pour fortes rotations',
       position: { x: 0.0, y: 0, z: 3.85 },
       rotationY: 0,
       dimensions: { width: 4.8, height: 1.06, depth: 0.86 },
@@ -235,7 +236,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       drawersCount: 4,
     },
 
-    // B. Mur Arrière-Comptoir (directement derrière le comptoir, de part et d'autre du passage central)
+    // B. Mur Arrière-Comptoir (de part et d'autre du passage central) : 6 niveaux + 2 tiroirs bas verts
     {
       id: 'arriere-gauche',
       name: 'Bloc Arrière-Gauche',
@@ -243,11 +244,12 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       type: 'back_block',
       aisle: 'arriere',
       zoneId: 'collyres',
-      sortingRule: '4 étagères Collyres/ORL & sprays + 2 tiroirs bas chaîne du froid / accès rapide',
+      sortingRule:
+        'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) Collyres/ORL + 2 tiroirs bas verts chaîne du froid',
       position: { x: -2.15, y: 0, z: 1.4 },
       rotationY: 0,
-      dimensions: { width: 2.25, height: 2.15, depth: 0.62 },
-      shelvesCount: 4,
+      dimensions: { width: 2.25, height: 2.28, depth: 0.62 },
+      shelvesCount: 6,
       drawersCount: 2,
     },
     {
@@ -257,15 +259,16 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       type: 'back_block',
       aisle: 'arriere',
       zoneId: 'pommades',
-      sortingRule: '4 étagères Pommades & gels topiques + 2 tiroirs bas crèmes/gels buccaux A-Z',
+      sortingRule:
+        'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) Pommades & gels + 2 tiroirs bas verts crèmes/gels A-Z',
       position: { x: 2.15, y: 0, z: 1.4 },
       rotationY: 0,
-      dimensions: { width: 2.25, height: 2.15, depth: 0.62 },
-      shelvesCount: 4,
+      dimensions: { width: 2.25, height: 2.28, depth: 0.62 },
+      shelvesCount: 6,
       drawersCount: 2,
     },
 
-    // C. Espace Parapharmacie (à gauche de l'espace comptoir, sans entrer par le passage central)
+    // C. Espace Parapharmacie (à gauche de l'espace comptoir) : 6 niveaux + 4 ou 5 tiroirs bas verts
     {
       id: 'parapharmacie',
       name: 'Linéaire Parapharmacie',
@@ -273,15 +276,16 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       type: 'parapharmacy',
       aisle: 'parapharmacie',
       zoneId: 'parapharmacie',
-      sortingRule: '4 longues étagères dermocosmétique & solaires + 5 tiroirs de réserve en bas',
+      sortingRule:
+        'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) dermocosmétique & solaires + tiroirs bas verts de réserve',
       position: { x: -5.35, y: 0, z: 3.1 },
       rotationY: Math.PI / 2,
-      dimensions: { width: 4.5, height: 2.15, depth: 0.62 },
-      shelvesCount: 4,
+      dimensions: { width: 4.5, height: 2.28, depth: 0.62 },
+      shelvesCount: 6,
       drawersCount: 5,
     },
 
-    // D. Zone Arrière / Couloirs : 3 allées parallèles, 5 grands placards (7 étages chacun)
+    // D. Zone Arrière / Couloirs : 3 allées parallèles, 5 grands placards (6 ou 7 étages)
     // Allée 1 (gauche) : 2 grands placards face à face
     {
       id: 'placard-1-gauche',
@@ -362,7 +366,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
 
 export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
   return {
-    version: 1,
+    version: 2,
     parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
     placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
     units: DEFAULT_PHARMACY_3D_LAYOUT.units.map((u) => ({
@@ -395,6 +399,7 @@ export function applyLayoutStructureParams(
 
   return {
     ...layout,
+    version: 2,
     parapharmacieDrawers: nextParaDrawers,
     placardsShelves: nextPlacardShelves,
     units: layout.units.map((u) => {
@@ -408,6 +413,13 @@ export function applyLayoutStructureParams(
     }),
   };
 }
+
+const LEGACY_V1_RULES_BY_ID: Record<string, string> = {
+  comptoir: 'Fortes rotations comptoir (Doliprane, Spasfon, Smecta, Fervex)',
+  'arriere-gauche': '4 étagères Collyres/ORL & sprays + 2 tiroirs bas chaîne du froid / accès rapide',
+  'arriere-droite': '4 étagères Pommades & gels topiques + 2 tiroirs bas crèmes/gels buccaux A-Z',
+  parapharmacie: '4 longues étagères dermocosmétique & solaires + 5 tiroirs de réserve en bas',
+};
 
 /**
  * Sanitizes a raw persisted/imported 3D layout object, merging cleanly with
@@ -423,6 +435,7 @@ export function sanitizePharmacy3DLayout(
   }
 
   const obj = raw as Record<string, unknown>;
+  const isLegacyV1 = obj.version !== 2;
   const parapharmacieDrawers: 4 | 5 =
     obj.parapharmacieDrawers === 4 ? 4 : 5;
   const placardsShelves: 6 | 7 =
@@ -448,21 +461,33 @@ export function sanitizePharmacy3DLayout(
       zoneId = validZoneIds.has(baseUnit.zoneId) ? baseUnit.zoneId : fallbackZoneId;
     }
 
-    const name =
+    const rawName =
       inc && typeof inc.name === 'string' && inc.name.trim()
         ? inc.name.trim()
         : baseUnit.name;
+
+    // Upgrade legacy v1 default name for counter ("Comptoir Principal") smoothly
+    const name =
+      isLegacyV1 && baseUnit.id === 'comptoir' && rawName === 'Comptoir Principal'
+        ? baseUnit.name
+        : rawName;
 
     const shortLabel =
       inc && typeof inc.shortLabel === 'string' && inc.shortLabel.trim()
         ? inc.shortLabel.trim()
         : name.slice(0, 14);
 
-    const sortingRule =
+    const rawRule =
       inc && typeof inc.sortingRule === 'string' && inc.sortingRule.trim()
         ? inc.sortingRule.trim()
         : baseUnit.sortingRule;
 
+    const sortingRule =
+      isLegacyV1 && LEGACY_V1_RULES_BY_ID[baseUnit.id] === rawRule
+        ? baseUnit.sortingRule
+        : rawRule;
+
+    // Always enforce architectural shelf/drawer counts for non-customizable units
     const shelvesCount =
       baseUnit.type === 'aisle_cabinet' ? placardsShelves : baseUnit.shelvesCount;
     const drawersCount =
@@ -480,11 +505,15 @@ export function sanitizePharmacy3DLayout(
   });
 
   return {
-    version: 1,
+    version: 2,
     parapharmacieDrawers,
     placardsShelves,
     units,
   };
+}
+
+export function isGlassDisplayUnit(unitType: Furniture3DType): boolean {
+  return unitType === 'parapharmacy' || unitType === 'back_block';
 }
 
 export function formatCompartmentName(
@@ -493,10 +522,13 @@ export function formatCompartmentName(
   index: number
 ): string {
   if (unit.type === 'counter' || type === 'unit') {
-    return `Comptoir ${index}`;
+    return `Tiroir Comptoir ${index}`;
   }
   if (type === 'drawer') {
     return `Tiroir ${index}`;
+  }
+  if (isGlassDisplayUnit(unit.type) && index === 1) {
+    return 'Niveau 1 (Plateau bas)';
   }
   return `Étagère ${index}`;
 }
@@ -507,7 +539,7 @@ export function formatFull3DLocation(
   index: number
 ): string {
   if (unit.type === 'counter' || type === 'unit') {
-    return `Comptoir ${index}`;
+    return `Tiroir Comptoir ${index}`;
   }
   return `${unit.name} · ${formatCompartmentName(unit, type, index)}`;
 }
@@ -579,6 +611,16 @@ export function getFocusedUnitIds(
 }
 
 /**
+ * Computes the X offset of the 3rd green drawer bay inside the main counter (4 bays total).
+ */
+export function getCounterActiveModuleCenterX(counterWidth: number): number {
+  const gap = 0.04;
+  const bayCount = 4;
+  const cellW = (counterWidth - gap * (bayCount + 1)) / bayCount;
+  return -counterWidth / 2 + gap + cellW / 2 + 2 * (cellW + gap);
+}
+
+/**
  * Computes an ideal camera position + lookAt target focused closely on a specific furniture unit
  * (with unobstructed sightline into the aisle or toward the front face).
  */
@@ -621,14 +663,16 @@ export function getCameraViewForUnit(unit: Furniture3DUnit): {
   if (unit.type === 'parapharmacy') {
     return {
       position: { x: -1.1, y: 2.45, z: 4.35 },
-      target: { x: unit.position.x, y: 1.1, z: unit.position.z },
+      target: { x: unit.position.x, y: 1.15, z: unit.position.z },
     };
   }
 
   if (unit.type === 'counter') {
+    // Frame the 3rd apple-green module (4 stacked drawers) front & center
+    const greenBayX = unit.position.x + getCounterActiveModuleCenterX(unit.dimensions.width);
     return {
-      position: { x: 0.4, y: 3.1, z: 7.4 },
-      target: { x: unit.position.x, y: 0.65, z: unit.position.z },
+      position: { x: greenBayX + 0.35, y: 2.35, z: 6.85 },
+      target: { x: greenBayX, y: 0.56, z: unit.position.z },
     };
   }
 
@@ -702,14 +746,17 @@ export function resolveMedication3DLocation(
     return Number.isFinite(n) && n >= 1 ? n : fallback;
   };
 
+  const explicitIsPlateau = normLoc.includes('plateau bas') || normLoc.includes('niveau 1');
   const explicitIsDrawer =
-    normLoc.includes('tiroir') || normLoc.includes('bac bas');
-  const explicitNum = extractNumber(
-    /\b(?:comptoir|etagere|tiroir(?:\s+rapide)?|bac|clayette|etage|niveau|unite)\s+(\d+)\b/,
-    1
-  );
+    !explicitIsPlateau && (normLoc.includes('tiroir') || normLoc.includes('bac bas'));
+  const explicitNum = explicitIsPlateau
+    ? 1
+    : extractNumber(
+        /\b(?:tiroir\s+comptoir|comptoir|etagere|tiroir(?:\s+rapide)?|bac|clayette|etage|niveau|unite)\s+(\d+)\b/,
+        1
+      );
 
-  // Match explicit furniture names inside emplacementExact
+  // Match explicit counter references inside emplacementExact
   if (normLoc.includes('comptoir') || normLoc.includes('tiroir rapide')) {
     const counter = unitsById.get('comptoir') ?? layout.units.find((u) => u.type === 'counter');
     if (counter) {
@@ -784,6 +831,6 @@ export function getUnitZoneColor(
   const linked = zonesById[unit.zoneId];
   if (linked?.couleur) return linked.couleur;
   if (unit.type === 'parapharmacy') return '#BE185D';
-  if (unit.type === 'counter') return '#047857';
+  if (unit.type === 'counter') return '#65A30D';
   return '#334155';
 }

@@ -322,7 +322,7 @@ export function MedicationFormModal({
             />
             {selectedZone && selectedZone.etageres.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {selectedZone.etageres.slice(0, 5).map((shelf) => {
+                {selectedZone.etageres.slice(0, 7).map((shelf) => {
                   const shortLabel = shelf.split(':')[0]?.trim() || shelf;
                   return (
                     <button
