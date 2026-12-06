@@ -1,5 +1,9 @@
 import type { Medication, Zone } from './pharmacyData';
-import { normalizeText } from '../utils/fuzzySearch';
+import {
+  extractSearchInitial,
+  inferProbableZoneId,
+  normalizeText,
+} from '../utils/fuzzySearch';
 
 export type Furniture3DType =
   | 'counter'
@@ -892,4 +896,350 @@ export function getUnitZoneColor(
   if (unit.type === 'parapharmacy') return '#BE185D';
   if (unit.type === 'counter') return '#65A30D';
   return '#334155';
+}
+
+export function formatAisleLabel(aisle: AisleId): string {
+  switch (aisle) {
+    case 'comptoir':
+      return 'Comptoir';
+    case 'arriere':
+      return 'Arrière';
+    case 'parapharmacie':
+      return 'Parapharmacie';
+    case 'allee-1':
+      return 'Allée 1';
+    case 'allee-2':
+      return 'Allée 2';
+    case 'allee-3':
+      return 'Allée 3';
+  }
+}
+
+export function formatCompactCompartment(
+  unit: Furniture3DUnit,
+  type: CompartmentType,
+  index: number
+): string {
+  if (unit.type === 'counter' || type === 'unit') {
+    return `Tir. ${index}`;
+  }
+  if (type === 'drawer') {
+    return `Tir. ${index}`;
+  }
+  if (isGlassDisplayUnit(unit.type) && index === 1) {
+    return 'Niv. 1';
+  }
+  return `Ét. ${index}`;
+}
+
+/**
+ * Formats a compact location badge such as "Allée 1 · Placard 1-G · Ét. 3"
+ * for instant dropdown results inside the 3D view.
+ */
+export function formatCompact3DLocationBadge(
+  unit: Furniture3DUnit,
+  type: CompartmentType,
+  index: number
+): string {
+  const compShort = formatCompactCompartment(unit, type, index);
+  if (unit.type === 'counter') {
+    return `Comptoir · ${compShort}`;
+  }
+  if (unit.aisle === 'parapharmacie') {
+    return `Parapharma · ${compShort}`;
+  }
+  if (unit.aisle === 'arriere') {
+    return `Arrière · ${unit.shortLabel} · ${compShort}`;
+  }
+  return `${formatAisleLabel(unit.aisle)} · ${unit.shortLabel} · ${compShort}`;
+}
+
+export interface GuidanceRouteInfo {
+  steps: string[];
+  routeText: string;
+  compactBadge: string;
+  waypoints: Vector3Tuple[];
+}
+
+/**
+ * Builds both the 1-line human-readable counter route ("Entrée arrière › Allée 1 › Placard 1-Gauche › Étagère 1")
+ * and collision-free 3D floor waypoints from the Comptoir green drawer bay to the target compartment.
+ */
+export function buildGuidanceRouteInfo(
+  unit: Furniture3DUnit,
+  compartmentType: CompartmentType,
+  compartmentIndex: number,
+  compartmentWorldPos?: Vector3Tuple,
+  counterWidth = 4.8
+): GuidanceRouteInfo {
+  const pathY = 0.026;
+  const counterStartX = getCounterActiveModuleCenterX(counterWidth);
+  const compName = formatCompartmentName(unit, compartmentType, compartmentIndex);
+  const compactBadge = formatCompact3DLocationBadge(unit, compartmentType, compartmentIndex);
+
+  const fx = Math.sin(unit.rotationY);
+  const fz = Math.cos(unit.rotationY);
+  const targetX = compartmentWorldPos?.x ?? unit.position.x;
+  const targetZ = compartmentWorldPos?.z ?? unit.position.z;
+
+  if (unit.aisle === 'comptoir') {
+    const steps = ['Comptoir', 'Module vert', compName];
+    return {
+      steps,
+      routeText: steps.join(' › '),
+      compactBadge,
+      waypoints: [
+        { x: counterStartX, y: pathY, z: 2.48 },
+        { x: targetX, y: pathY, z: 3.16 },
+      ],
+    };
+  }
+
+  if (unit.aisle === 'arriere') {
+    const steps = ['Côté comptoir', unit.name, compName];
+    const clampedX = Math.max(
+      unit.position.x - unit.dimensions.width / 2 + 0.25,
+      Math.min(unit.position.x + unit.dimensions.width / 2 - 0.25, targetX)
+    );
+    return {
+      steps,
+      routeText: steps.join(' › '),
+      compactBadge,
+      waypoints: [
+        { x: counterStartX, y: pathY, z: 3.05 },
+        { x: counterStartX, y: pathY, z: 2.55 },
+        { x: clampedX, y: pathY, z: 2.55 },
+        { x: clampedX, y: pathY, z: unit.position.z + fz * 0.65 },
+      ],
+    };
+  }
+
+  if (unit.aisle === 'parapharmacie') {
+    const steps = ['Côté Parapharmacie', unit.name, compName];
+    const clampedZ = Math.max(1.3, Math.min(4.9, targetZ));
+    return {
+      steps,
+      routeText: steps.join(' › '),
+      compactBadge,
+      waypoints: [
+        { x: counterStartX, y: pathY, z: 3.05 },
+        { x: -1.8, y: pathY, z: 2.85 },
+        { x: -4.25, y: pathY, z: 2.85 },
+        { x: -4.25, y: pathY, z: clampedZ },
+        { x: unit.position.x + fx * 0.68, y: pathY, z: clampedZ },
+      ],
+    };
+  }
+
+  // Aisle cabinets: route from Comptoir -> Entrée arrière (x=0, z=1.4) -> rear corridor (z=0.22) -> target aisle
+  const aisleLabel = formatAisleLabel(unit.aisle);
+  const steps = ['Entrée arrière', aisleLabel, unit.name, compName];
+  const aisleCenterX =
+    unit.aisle === 'allee-1' ? -3.0 : unit.aisle === 'allee-2' ? 0.0 : 2.85;
+  const clampedZ = Math.max(-4.85, Math.min(-1.35, targetZ));
+  const stopX =
+    unit.aisle === 'allee-3'
+      ? Math.min(aisleCenterX, unit.position.x + fx * 0.72)
+      : aisleCenterX + fx * 0.45;
+
+  return {
+    steps,
+    routeText: steps.join(' › '),
+    compactBadge,
+    waypoints: [
+      { x: counterStartX, y: pathY, z: 3.05 },
+      { x: 0.0, y: pathY, z: 2.35 },
+      { x: 0.0, y: pathY, z: 0.22 },
+      { x: aisleCenterX, y: pathY, z: 0.22 },
+      { x: aisleCenterX, y: pathY, z: clampedZ },
+      { x: stopX, y: pathY, z: clampedZ },
+    ],
+  };
+}
+
+export interface Fallback3DTarget {
+  query: string;
+  zoneId: string;
+  unitId: string;
+  compartmentType: CompartmentType;
+  compartmentIndex: number;
+  letterHint: string | null;
+  reason: string;
+}
+
+function mapLetterRangeToShelf(
+  letter: string | null,
+  rangeStart: string,
+  rangeEnd: string,
+  shelvesCount: number
+): number {
+  if (!letter || shelvesCount <= 1) return 1;
+  const code = letter.toUpperCase().charCodeAt(0);
+  const start = rangeStart.charCodeAt(0);
+  const end = rangeEnd.charCodeAt(0);
+  if (code < start || code > end || end === start) return 1;
+  const ratio = (code - start) / (end - start);
+  return Math.max(1, Math.min(shelvesCount, 1 + Math.floor(ratio * shelvesCount * 0.99)));
+}
+
+/**
+ * Computes a probable 3D cabinet + shelf/drawer target for a medication not yet in the database,
+ * based on galenic form keywords (sirop, pommade, ATB, frigo, collyre, parapharma) and A–Z letter.
+ */
+export function inferFallback3DLocation(
+  query: string,
+  layout: Pharmacy3DLayoutConfig,
+  zones: Zone[],
+  preferredZoneId?: string | null
+): Fallback3DTarget | null {
+  if (layout.units.length === 0) return null;
+  const cleanQuery = query.trim() || 'Médicament';
+  const letterHint = extractSearchInitial(cleanQuery);
+  const zoneId =
+    preferredZoneId && zones.some((z) => z.id === preferredZoneId)
+      ? preferredZoneId
+      : inferProbableZoneId(cleanQuery, zones);
+  const unitsById = new Map(layout.units.map((u) => [u.id, u]));
+
+  if (zoneId === 'frigo') {
+    const unit = unitsById.get('arriere-gauche') ?? layout.units[0];
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: unit.drawersCount > 0 ? 'drawer' : 'shelf',
+      compartmentIndex: 1,
+      letterHint,
+      reason: 'Règle chaîne du froid · Tiroirs bas',
+    };
+  }
+
+  if (zoneId === 'collyres') {
+    const unit = unitsById.get('arriere-gauche') ?? layout.units.find((u) => u.zoneId === 'collyres') ?? layout.units[0];
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: Math.min(unit.shelvesCount || 1, 2),
+      letterHint,
+      reason: letterHint ? `Forme Collyre/ORL · Lettre ${letterHint}` : 'Forme Collyre / ORL',
+    };
+  }
+
+  if (zoneId === 'pommades') {
+    const unit = unitsById.get('arriere-droite') ?? layout.units.find((u) => u.zoneId === 'pommades') ?? layout.units[0];
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: Math.min(unit.shelvesCount || 1, 2),
+      letterHint,
+      reason: letterHint ? `Forme Pommade/Gel · Lettre ${letterHint}` : 'Forme Pommade / Crème',
+    };
+  }
+
+  if (zoneId === 'sirops') {
+    const unit =
+      unitsById.get('placard-2-droite-face-droite') ??
+      layout.units.find((u) => u.zoneId === 'sirops') ??
+      layout.units[0];
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: Math.min(unit.shelvesCount || 1, 3),
+      letterHint,
+      reason: letterHint ? `Forme Sirop/Buvable · Lettre ${letterHint}` : 'Forme Sirop / Buvable',
+    };
+  }
+
+  if (zoneId === 'parapharmacie') {
+    const unit =
+      unitsById.get('parapharmacie') ??
+      layout.units.find((u) => u.zoneId === 'parapharmacie') ??
+      layout.units[0];
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: Math.min(unit.shelvesCount || 1, 2),
+      letterHint,
+      reason: 'Rayon Parapharmacie / Dermocosmétique',
+    };
+  }
+
+  if (zoneId === 'atb-az') {
+    const unit =
+      unitsById.get('placard-1-gauche') ??
+      layout.units.find((u) => u.zoneId === 'atb-az') ??
+      layout.units[0];
+    const shelfIdx = mapLetterRangeToShelf(letterHint, 'A', 'Z', unit.shelvesCount || 6);
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: shelfIdx,
+      letterHint,
+      reason: letterHint ? `Antibiotiques A–Z · Lettre ${letterHint}` : 'Antibiotiques A–Z',
+    };
+  }
+
+  // General A–Z across aisle cabinets (A-L -> placard-1-droite, M-R -> placard-2-gauche, S-Z -> placard-2-droite)
+  const aisleGeneral = layout.units.filter(
+    (u) => u.zoneId === 'general-az' && u.type === 'aisle_cabinet'
+  );
+  if (aisleGeneral.length > 0) {
+    const ch = (letterHint ?? 'A').toUpperCase();
+    let unit = aisleGeneral[0];
+    let shelfIdx = 1;
+    let rangeLabel = 'A–L';
+
+    if (ch >= 'S' && aisleGeneral.length >= 3) {
+      unit = aisleGeneral[2];
+      shelfIdx = mapLetterRangeToShelf(ch, 'S', 'Z', unit.shelvesCount || 6);
+      rangeLabel = 'S–Z';
+    } else if (ch >= 'M' && aisleGeneral.length >= 2) {
+      unit = aisleGeneral[1];
+      shelfIdx = mapLetterRangeToShelf(ch, 'M', 'R', unit.shelvesCount || 6);
+      rangeLabel = 'M–R';
+    } else {
+      unit = aisleGeneral[0];
+      shelfIdx = mapLetterRangeToShelf(ch, 'A', 'L', unit.shelvesCount || 6);
+      rangeLabel = 'A–L';
+    }
+
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: shelfIdx,
+      letterHint,
+      reason: letterHint
+        ? `Règle A–Z (${rangeLabel}) · Lettre ${letterHint}`
+        : `Règle A–Z (${rangeLabel})`,
+    };
+  }
+
+  const fallbackUnit = layout.units.find((u) => u.zoneId === zoneId) ?? layout.units[0];
+  const compType: CompartmentType =
+    fallbackUnit.type === 'counter'
+      ? 'unit'
+      : fallbackUnit.shelvesCount > 0
+      ? 'shelf'
+      : 'drawer';
+  return {
+    query: cleanQuery,
+    zoneId,
+    unitId: fallbackUnit.id,
+    compartmentType: compType,
+    compartmentIndex: 1,
+    letterHint,
+    reason: letterHint ? `Classement A–Z · Lettre ${letterHint}` : 'Zone probable',
+  };
 }

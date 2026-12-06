@@ -12,7 +12,10 @@ import {
   X,
 } from 'lucide-react';
 import type { Medication, Zone } from '../data/pharmacyData';
-import type { Pharmacy3DLayoutConfig } from '../data/pharmacy3dLayout';
+import type {
+  Fallback3DTarget,
+  Pharmacy3DLayoutConfig,
+} from '../data/pharmacy3dLayout';
 import { matchShelfIndex } from '../utils/pharmacyStorage';
 import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
 import { Layout3DStructureModal } from './Layout3DStructureModal';
@@ -40,6 +43,9 @@ interface PharmacyPlanViewProps {
   onChangeViewMode: (mode: PlanViewMode) => void;
   highlightedTarget: PlanHighlightTarget | null;
   highlighted3DMedication: Medication | null;
+  fallback3DTarget?: Fallback3DTarget | null;
+  onHighlight3DMedication?: (medication: Medication) => void;
+  onAddMedicationFromFallback?: (query: string, zoneId: string) => void;
   onClearHighlight: () => void;
   onSelectMedication: (medication: Medication) => void;
   onAddMedicationInZone: (zoneId: string) => void;
@@ -60,6 +66,9 @@ export function PharmacyPlanView({
   onChangeViewMode,
   highlightedTarget,
   highlighted3DMedication,
+  fallback3DTarget = null,
+  onHighlight3DMedication,
+  onAddMedicationFromFallback,
   onClearHighlight,
   onSelectMedication,
   onAddMedicationInZone,
@@ -221,6 +230,9 @@ export function PharmacyPlanView({
             zones={sortedZones}
             medications={medications}
             highlightedMedication={highlighted3DMedication}
+            fallbackTarget={fallback3DTarget}
+            onHighlightMedication={onHighlight3DMedication}
+            onAddFallbackMedication={onAddMedicationFromFallback}
             onClearHighlight={onClearHighlight}
             onSelectMedication={onSelectMedication}
             onPlaceMedicationHere={onPlaceMedicationFrom3D}

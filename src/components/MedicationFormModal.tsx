@@ -15,6 +15,7 @@ interface MedicationFormModalProps {
   zones: Zone[];
   initialMedication: Medication | null;
   defaultZoneId?: string;
+  defaultNomCommercial?: string;
   default3DPrefill?: PlaceMedication3DPrefill | null;
   onClose: () => void;
   onSave: (input: QuickMedicationInput, existingId?: string) => void;
@@ -25,6 +26,7 @@ export function MedicationFormModal({
   zones,
   initialMedication,
   defaultZoneId,
+  defaultNomCommercial,
   default3DPrefill,
   onClose,
   onSave,
@@ -90,7 +92,7 @@ export function MedicationFormModal({
       setPhraseDarija(initialMedication.phraseComptoir.darija);
       setShowAdvanced(false);
     } else {
-      setNomCommercial('');
+      setNomCommercial(defaultNomCommercial?.trim() ?? '');
       setDci('');
       setZoneId(fallbackZone);
       setEmplacementExact(default3DPrefill?.emplacementExact ?? '');
@@ -109,7 +111,7 @@ export function MedicationFormModal({
       setPhraseDarija('');
       setShowAdvanced(false);
     }
-  }, [isOpen, initialMedication, fallbackZone, default3DPrefill]);
+  }, [isOpen, initialMedication, fallbackZone, defaultNomCommercial, default3DPrefill]);
 
   if (!isOpen) return null;
 

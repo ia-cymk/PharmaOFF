@@ -1,6 +1,6 @@
-import { Compass, Info, Layers, MapPin, RotateCcw } from 'lucide-react';
+import { Box, Compass, Info, Layers, MapPin, Plus, RotateCcw } from 'lucide-react';
 import type { Zone } from '../data/pharmacyData';
-import { getAlphabeticalGuidance } from '../utils/fuzzySearch';
+import { getAlphabeticalGuidance, inferProbableZoneId } from '../utils/fuzzySearch';
 
 interface FallbackRulesProps {
   query: string;
@@ -11,6 +11,8 @@ interface FallbackRulesProps {
   activeZoneName?: string;
   onResetZoneFilter: () => void;
   onClearSearch: () => void;
+  onLocateFallbackIn3D?: (preferredZoneId: string | null) => void;
+  onQuickAddFromQuery?: (query: string, zoneId: string) => void;
 }
 
 export function FallbackRules({
@@ -22,8 +24,13 @@ export function FallbackRules({
   activeZoneName,
   onResetZoneFilter,
   onClearSearch,
+  onLocateFallbackIn3D,
+  onQuickAddFromQuery,
 }: FallbackRulesProps) {
+  const inferredZoneId = inferProbableZoneId(query, zones);
+  const effectiveZoneId = selectedFallbackZoneId ?? inferredZoneId;
   const selectedZone = zones.find((z) => z.id === selectedFallbackZoneId) ?? null;
+  const probableZone = zones.find((z) => z.id === effectiveZoneId) ?? zones[0] ?? null;
 
   return (
     <section
@@ -60,8 +67,8 @@ export function FallbackRules({
             {query.trim() ? (
               <>
                 <span className="font-bold text-slate-900 dark:text-white">« {query.trim()} »</span>{' '}
-                n’est pas encore répertorié dans la base. Touchez sa catégorie pour connaître la
-                zone et la règle de classement.
+                n’est pas encore répertorié dans la base. Localisez le meuble probable en 3D ou
+                ajoutez-le en 10 secondes.
               </>
             ) : (
               'Sélectionnez la catégorie du médicament pour afficher sa zone et sa règle de classement.'
@@ -69,6 +76,35 @@ export function FallbackRules({
           </p>
         </div>
       </div>
+
+      {/* Direct 3D Fallback Shortcut + "+ Ajouter ce médicament" */}
+      {(onLocateFallbackIn3D || onQuickAddFromQuery) && (
+        <div className="mt-4 flex flex-wrap items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 dark:border-emerald-900/70 dark:bg-emerald-950/35">
+          {onLocateFallbackIn3D && (
+            <button
+              type="button"
+              onClick={() => onLocateFallbackIn3D(selectedFallbackZoneId)}
+              data-testid="fallback-locate-3d-btn"
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-xs font-extrabold text-white shadow-xs transition-transform hover:bg-[#065F46] active:scale-[0.98] sm:flex-initial sm:text-sm"
+            >
+              <Box className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Localiser par règle de secours (A–Z / Forme)</span>
+            </button>
+          )}
+
+          {onQuickAddFromQuery && probableZone && (
+            <button
+              type="button"
+              onClick={() => onQuickAddFromQuery(query.trim(), probableZone.id)}
+              data-testid="fallback-quick-add-btn"
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border-2 border-slate-300 bg-white px-4 text-xs font-extrabold text-slate-900 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800 sm:text-sm"
+            >
+              <Plus className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+              <span>+ Ajouter ce médicament</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Large one-handed category buttons */}
       <div className="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">

@@ -7,6 +7,7 @@ import {
   extractSearchInitial,
   findSameDciEquivalents,
   getAlphabeticalGuidance,
+  inferProbableZoneId,
   normalizeText,
   searchMedications,
 } from './fuzzySearch';
@@ -21,10 +22,19 @@ test('damerauLevenshtein handles transpositions and substitutions', () => {
   assert.equal(damerauLevenshtein('doliprane', 'dolipran'), 1);
 });
 
-test('fuzzy search tolerates common French spelling typos on commercial names', () => {
+test('fuzzy search tolerates common French spelling typos and counter aliases', () => {
   const ogmantin = searchMedications(MEDICATIONS, 'ogmantin');
   assert.ok(ogmantin.length >= 1, 'Expected Augmentin match for "ogmantin"');
   assert.equal(ogmantin[0].medication.nomCommercial, 'Augmentin');
+
+  const augm = searchMedications(MEDICATIONS, 'augm');
+  assert.equal(augm[0].medication.nomCommercial, 'Augmentin');
+
+  const amox = searchMedications(MEDICATIONS, 'amox');
+  assert.ok(amox.some((r) => r.medication.nomCommercial === 'Augmentin'));
+
+  const aug1g = searchMedications(MEDICATIONS, 'augmentin 1g');
+  assert.equal(aug1g[0].medication.nomCommercial, 'Augmentin');
 
   const dolipran = searchMedications(MEDICATIONS, 'dolipran');
   assert.equal(dolipran[0].medication.nomCommercial, 'Doliprane');
@@ -67,7 +77,7 @@ test('zone filter isolates medications cleanly and composes with search query', 
   assert.equal(wrongZone.length, 0);
 });
 
-test('unknown medication returns empty array and computes fallback initial letter', () => {
+test('unknown medication returns empty array and computes fallback initial letter & probable zone', () => {
   const unknown = searchMedications(MEDICATIONS, 'Ciproxine');
   assert.equal(unknown.length, 0);
   assert.equal(extractSearchInitial('Ciproxine'), 'C');
@@ -75,6 +85,12 @@ test('unknown medication returns empty array and computes fallback initial lette
 
   const guidance = getAlphabeticalGuidance(ZONES_BY_ID['atb-az'], 'Ciproxine');
   assert.match(guidance, /lettre « C »/);
+
+  const zones = Object.values(ZONES_BY_ID);
+  assert.equal(inferProbableZoneId('Sirop toux sèche', zones), 'sirops');
+  assert.equal(inferProbableZoneId('Pommade cicatrisante', zones), 'pommades');
+  assert.equal(inferProbableZoneId('Cefixime ATB', zones), 'atb-az');
+  assert.equal(inferProbableZoneId('Bepanthen comprimé', zones), 'general-az');
 });
 
 test('findSameDciEquivalents finds specialties with identical DCI and excludes self', () => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Plus } from 'lucide-react';
+import { Box, Clock, Compass, Plus } from 'lucide-react';
 import type { Medication, Zone } from './data/pharmacyData';
 import { COUNTER_MOTIVES } from './data/counselingData';
 import { searchMedications } from './utils/fuzzySearch';
@@ -28,7 +28,11 @@ import {
   type PlanViewMode,
 } from './components/PharmacyPlanView';
 import type { PlaceMedication3DPrefill } from './components/Pharmacy3DMap';
-import type { Pharmacy3DLayoutConfig } from './data/pharmacy3dLayout';
+import {
+  inferFallback3DLocation,
+  type Fallback3DTarget,
+  type Pharmacy3DLayoutConfig,
+} from './data/pharmacy3dLayout';
 import { SettingsPlanView } from './components/SettingsPlanView';
 import { MedicationFormModal } from './components/MedicationFormModal';
 import { ZoneFormModal } from './components/ZoneFormModal';
@@ -43,6 +47,20 @@ import {
 } from './services/sync';
 
 const THEME_STORAGE_KEY = 'officinemap-theme';
+const RECENTS_STORAGE_KEY = 'officinemap-recents-v1';
+
+function loadRecentMedIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string').slice(0, 5);
+  } catch {
+    return [];
+  }
+}
 
 export default function App() {
   const [pharmacyData, setPharmacyData] = useState<PharmacyStateData>(() =>
@@ -62,15 +80,20 @@ export default function App() {
   const [sheetMed, setSheetMed] = useState<Medication | null>(null);
   const [fallbackZoneId, setFallbackZoneId] = useState<string | null>(null);
 
-  // Plan highlight state ("Voir sur le plan" 2D + "Voir en 3D")
+  // Plan highlight state ("Voir sur le plan" 2D + "Voir en 3D" + Règle de secours 3D)
   const [highlightedTarget, setHighlightedTarget] =
     useState<PlanHighlightTarget | null>(null);
   const [highlighted3DMedId, setHighlighted3DMedId] = useState<string | null>(null);
+  const [fallback3DTarget, setFallback3DTarget] = useState<Fallback3DTarget | null>(null);
+  const [recentMedIds, setRecentMedIds] = useState<string[]>(() => loadRecentMedIds());
 
   // Quick-add / edit medication modal state
   const [isMedFormOpen, setIsMedFormOpen] = useState(false);
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [medFormDefaultZoneId, setMedFormDefaultZoneId] = useState<string | undefined>(
+    undefined
+  );
+  const [medFormDefaultName, setMedFormDefaultName] = useState<string | undefined>(
     undefined
   );
   const [medForm3DPrefill, setMedForm3DPrefill] =
@@ -106,6 +129,15 @@ export default function App() {
   useEffect(() => {
     savePharmacyData(pharmacyData);
   }, [pharmacyData]);
+
+  // Persist last 5 localized medications
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECENTS_STORAGE_KEY, JSON.stringify(recentMedIds));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [recentMedIds]);
 
   // Optional Cloud Sync: initial pull + realtime subscription + debounced push when online
   useEffect(() => {
@@ -267,9 +299,25 @@ export default function App() {
     searchInputRef.current?.focus();
   };
 
+  const recentMedications = useMemo(
+    () =>
+      recentMedIds
+        .map((id) => medicationsById[id])
+        .filter((m): m is Medication => Boolean(m))
+        .slice(0, 5),
+    [recentMedIds, medicationsById]
+  );
+
+  const recordRecentMedication = (medicationId: string) => {
+    setRecentMedIds((prev) =>
+      [medicationId, ...prev.filter((id) => id !== medicationId)].slice(0, 5)
+    );
+  };
+
   const handleSelectMedication = (medication: Medication) => {
     setSelectedMedId(medication.id);
     setOverrideDesktopMed(null);
+    recordRecentMedication(medication.id);
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setSheetMed(medication);
     }
@@ -292,6 +340,7 @@ export default function App() {
     const zone = zonesById[medication.zoneId] ?? sortedZones[0];
     if (!zone) return;
     const shelfIndex = matchShelfIndex(zone, medication.emplacementExact);
+    recordRecentMedication(medication.id);
     setHighlightedTarget({
       zoneId: zone.id,
       shelfIndex,
@@ -300,14 +349,39 @@ export default function App() {
       emplacementExact: medication.emplacementExact,
     });
     setHighlighted3DMedId(null);
+    setFallback3DTarget(null);
     setPlanViewMode('2d');
     setSheetMed(null);
     setActiveTab('plan');
   };
 
   const handleViewIn3D = (medication: Medication) => {
+    recordRecentMedication(medication.id);
+    setFallback3DTarget(null);
     setHighlighted3DMedId(medication.id);
     setHighlightedTarget(null);
+    setPlanViewMode('3d');
+    setSheetMed(null);
+    setActiveTab('plan');
+  };
+
+  const handleHighlight3DFromMap = (medication: Medication) => {
+    recordRecentMedication(medication.id);
+    setFallback3DTarget(null);
+    setHighlighted3DMedId(medication.id);
+  };
+
+  const handleLocateFallbackIn3D = (preferredZoneId: string | null) => {
+    const target = inferFallback3DLocation(
+      query,
+      layout3d,
+      sortedZones,
+      preferredZoneId
+    );
+    if (!target) return;
+    setHighlighted3DMedId(null);
+    setHighlightedTarget(null);
+    setFallback3DTarget(target);
     setPlanViewMode('3d');
     setSheetMed(null);
     setActiveTab('plan');
@@ -316,15 +390,25 @@ export default function App() {
   const handleOpenQuickAdd = (defaultZoneId?: string) => {
     setEditingMed(null);
     setMedForm3DPrefill(null);
+    setMedFormDefaultName(undefined);
     setMedFormDefaultZoneId(
       defaultZoneId ?? (activeZoneId !== 'all' ? activeZoneId : undefined)
     );
     setIsMedFormOpen(true);
   };
 
+  const handleQuickAddFromQuery = (drugName: string, zoneId: string) => {
+    setEditingMed(null);
+    setMedForm3DPrefill(null);
+    setMedFormDefaultName(drugName);
+    setMedFormDefaultZoneId(zoneId);
+    setIsMedFormOpen(true);
+  };
+
   const handlePlaceMedicationFrom3D = (prefill: PlaceMedication3DPrefill) => {
     setEditingMed(null);
     setMedForm3DPrefill(prefill);
+    setMedFormDefaultName(undefined);
     setMedFormDefaultZoneId(prefill.zoneId);
     setIsMedFormOpen(true);
   };
@@ -332,6 +416,7 @@ export default function App() {
   const handleOpenEditMedication = (medication: Medication) => {
     setEditingMed(medication);
     setMedForm3DPrefill(null);
+    setMedFormDefaultName(undefined);
     setMedFormDefaultZoneId(medication.zoneId);
     setIsMedFormOpen(true);
   };
@@ -409,6 +494,7 @@ export default function App() {
     setIsMedFormOpen(false);
     setEditingMed(null);
     setMedForm3DPrefill(null);
+    setMedFormDefaultName(undefined);
   };
 
   const handleDeleteMedication = (medicationId: string) => {
@@ -476,6 +562,7 @@ export default function App() {
     setOverrideDesktopMed(null);
     setHighlightedTarget(null);
     setHighlighted3DMedId(null);
+    setFallback3DTarget(null);
     if (result.medications[0]) {
       setSelectedMedId(result.medications[0].id);
     }
@@ -491,6 +578,7 @@ export default function App() {
     setOverrideDesktopMed(null);
     setHighlightedTarget(null);
     setHighlighted3DMedId(null);
+    setFallback3DTarget(null);
     setSelectedMedId(defaults.medications[0]?.id ?? '');
   };
 
@@ -528,6 +616,45 @@ export default function App() {
           />
 
           <main className="mx-auto max-w-6xl px-4 pt-3 sm:px-6">
+            {/* Horizontal "Récents" Chips Bar (Last 5 localized medications -> 1-tap 3D) */}
+            {recentMedications.length > 0 && (
+              <div
+                aria-label="Médicaments récemment localisés"
+                data-testid="recent-medications-bar"
+                className="no-scrollbar mb-3 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-extrabold tracking-tight text-slate-500 dark:text-slate-400">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Récents :</span>
+                </span>
+                {recentMedications.map((med) => {
+                  const z = zonesById[med.zoneId];
+                  return (
+                    <button
+                      key={`recent-${med.id}`}
+                      type="button"
+                      onClick={() => handleViewIn3D(med)}
+                      className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 shadow-2xs transition-colors hover:border-[#047857] hover:bg-emerald-50/70 active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B] dark:text-slate-100 dark:hover:border-emerald-400 dark:hover:bg-emerald-950/40"
+                    >
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full"
+                        style={{ backgroundColor: z?.couleur ?? '#047857' }}
+                        aria-hidden="true"
+                      />
+                      <span className="whitespace-nowrap">
+                        {med.nomCommercial}
+                        {med.dosage && med.dosage !== 'Standard' ? ` ${med.dosage}` : ''}
+                      </span>
+                      <Box
+                        className="h-3 w-3 shrink-0 text-[#047857] dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
                 <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
@@ -551,7 +678,7 @@ export default function App() {
                       ·
                     </span>
                     <span className="font-normal">
-                      Touchez une carte pour afficher le conseil comptoir
+                      Touchez le bandeau couleur pour localiser en 3D ou la carte pour le conseil
                     </span>
                   </>
                 )}
@@ -587,6 +714,8 @@ export default function App() {
                     setOverrideDesktopMed(null);
                   }}
                   onClearSearch={handleClearSearch}
+                  onLocateFallbackIn3D={handleLocateFallbackIn3D}
+                  onQuickAddFromQuery={handleQuickAddFromQuery}
                 />
               </div>
             ) : (
@@ -665,9 +794,13 @@ export default function App() {
             onChangeViewMode={setPlanViewMode}
             highlightedTarget={highlightedTarget}
             highlighted3DMedication={highlighted3DMedication}
+            fallback3DTarget={fallback3DTarget}
+            onHighlight3DMedication={handleHighlight3DFromMap}
+            onAddMedicationFromFallback={handleQuickAddFromQuery}
             onClearHighlight={() => {
               setHighlightedTarget(null);
               setHighlighted3DMedId(null);
+              setFallback3DTarget(null);
             }}
             onSelectMedication={(med) => setSheetMed(med)}
             onAddMedicationInZone={(zoneId) => handleOpenQuickAdd(zoneId)}
@@ -770,11 +903,13 @@ export default function App() {
         zones={sortedZones}
         initialMedication={editingMed}
         defaultZoneId={medFormDefaultZoneId}
+        defaultNomCommercial={medFormDefaultName}
         default3DPrefill={medForm3DPrefill}
         onClose={() => {
           setIsMedFormOpen(false);
           setEditingMed(null);
           setMedForm3DPrefill(null);
+          setMedFormDefaultName(undefined);
         }}
         onSave={handleSaveMedication}
       />

@@ -33,6 +33,7 @@ export interface Medication {
   classeTherapeutique: string;
   zoneId: string;
   emplacementExact: string;
+  aliases?: string[];
   furniture3dId?: string;
   compartmentType?: 'unit' | 'shelf' | 'drawer';
   compartmentIndex?: number;

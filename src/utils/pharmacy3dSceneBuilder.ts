@@ -7,6 +7,7 @@ import {
   type FloorMarkerConfig,
   type Furniture3DUnit,
   type Pharmacy3DLayoutConfig,
+  type Vector3Tuple,
 } from '../data/pharmacy3dLayout';
 import type { Zone } from '../data/pharmacyData';
 
@@ -1623,4 +1624,396 @@ export function buildPharmacy3DScene(params: {
     interactables,
     dispose,
   };
+}
+
+export interface GuidancePathVisuals {
+  group: THREE.Group;
+  update: (elapsedSec: number) => void;
+  dispose: () => void;
+}
+
+function createFloorChevronTexture(
+  isDark: boolean,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Soft translucent base corridor glow
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  bgGrad.addColorStop(0, 'rgba(6, 182, 212, 0.0)');
+  bgGrad.addColorStop(0.2, isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(5, 150, 105, 0.22)');
+  bgGrad.addColorStop(0.5, isDark ? 'rgba(34, 211, 238, 0.42)' : 'rgba(6, 182, 212, 0.30)');
+  bgGrad.addColorStop(0.8, isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(5, 150, 105, 0.22)');
+  bgGrad.addColorStop(1, 'rgba(6, 182, 212, 0.0)');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Draw 2 crisp forward-pointing chevrons across 256px tile width
+  const drawChevron = (offsetX: number, alpha: number) => {
+    ctx.beginPath();
+    ctx.moveTo(offsetX + 18, 22);
+    ctx.lineTo(offsetX + 76, 64);
+    ctx.lineTo(offsetX + 18, 106);
+    ctx.lineTo(offsetX + 46, 106);
+    ctx.lineTo(offsetX + 106, 64);
+    ctx.lineTo(offsetX + 46, 22);
+    ctx.closePath();
+
+    const chevGrad = ctx.createLinearGradient(offsetX + 18, 0, offsetX + 106, 0);
+    chevGrad.addColorStop(0, `rgba(16, 185, 129, ${alpha * 0.7})`);
+    chevGrad.addColorStop(1, `rgba(34, 211, 238, ${alpha})`);
+    ctx.fillStyle = chevGrad;
+    ctx.fill();
+
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = `rgba(236, 253, 245, ${alpha * 0.85})`;
+    ctx.stroke();
+  };
+
+  drawChevron(0, 0.96);
+  drawChevron(128, 0.96);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createFloatingLabelTexture(params: {
+  title: string;
+  subtitle: string;
+  accentColor: string;
+  isDark: boolean;
+  maxAnisotropy: number;
+}): THREE.CanvasTexture {
+  const { title, subtitle, accentColor, isDark, maxAnisotropy } = params;
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const cardX = 16;
+  const cardY = 10;
+  const cardW = canvas.width - 32;
+  const cardH = 144;
+  const r = 24;
+
+  // Drop shadow behind floating card
+  ctx.save();
+  ctx.shadowColor = 'rgba(2, 6, 23, 0.42)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 6;
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, r);
+  ctx.fillStyle = isDark ? '#0F172A' : '#FFFFFF';
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp glowing border
+  ctx.beginPath();
+  ctx.roundRect(cardX, cardY, cardW, cardH, r);
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = '#10B981';
+  ctx.stroke();
+
+  // Zone color left stripe
+  ctx.beginPath();
+  ctx.roundRect(cardX + 14, cardY + 18, 14, cardH - 36, 7);
+  ctx.fillStyle = accentColor;
+  ctx.fill();
+
+  // Pointer triangle pointing down toward the compartment
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2 - 18, cardY + cardH - 2);
+  ctx.lineTo(canvas.width / 2 + 18, cardY + cardH - 2);
+  ctx.lineTo(canvas.width / 2, cardY + cardH + 26);
+  ctx.closePath();
+  ctx.fillStyle = '#10B981';
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+
+  // Medication title
+  ctx.font = '800 36px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillStyle = isDark ? '#F8FAFC' : '#0F172A';
+  ctx.fillText(title, cardX + 44, cardY + 52, cardW - 68);
+
+  // Compartment subtitle pill
+  ctx.font = '700 28px "IBM Plex Mono", monospace';
+  ctx.fillStyle = isDark ? '#34D399' : '#047857';
+  ctx.fillText(subtitle, cardX + 44, cardY + 104, cardW - 68);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+/**
+ *Smoothly rounds sharp 90-degree corners of floor waypoints via quadratic fillets
+ * so the floor guidance ribbon bends organically around aisles and portals.
+ */
+function smoothFloorWaypoints(waypoints: Vector3Tuple[]): THREE.Vector3[] {
+  if (waypoints.length <= 2) {
+    return waypoints.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+  }
+  const result: THREE.Vector3[] = [];
+  result.push(new THREE.Vector3(waypoints[0].x, waypoints[0].y, waypoints[0].z));
+
+  for (let i = 1; i < waypoints.length - 1; i++) {
+    const prev = new THREE.Vector3(waypoints[i - 1].x, waypoints[i - 1].y, waypoints[i - 1].z);
+    const curr = new THREE.Vector3(waypoints[i].x, waypoints[i].y, waypoints[i].z);
+    const next = new THREE.Vector3(waypoints[i + 1].x, waypoints[i + 1].y, waypoints[i + 1].z);
+
+    const dIn = curr.distanceTo(prev);
+    const dOut = next.distanceTo(curr);
+    const fillet = Math.min(0.42, dIn * 0.35, dOut * 0.35);
+
+    if (fillet < 0.05) {
+      result.push(curr);
+      continue;
+    }
+
+    const pEnter = curr.clone().lerp(prev, fillet / dIn);
+    const pExit = curr.clone().lerp(next, fillet / dOut);
+    const pMid = pEnter.clone().multiplyScalar(0.25).addScaledVector(curr, 0.5).addScaledVector(pExit, 0.25);
+
+    result.push(pEnter, pMid, pExit);
+  }
+
+  const last = waypoints[waypoints.length - 1];
+  result.push(new THREE.Vector3(last.x, last.y, last.z));
+  return result;
+}
+
+function buildFloorRibbonGeometry(
+  points: THREE.Vector3[],
+  halfWidth: number,
+  yOffset: number
+): { geometry: THREE.BufferGeometry; totalLength: number } {
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let accumLen = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (i > 0) {
+      accumLen += p.distanceTo(points[i - 1]);
+    }
+
+    const dir = new THREE.Vector3();
+    if (i === 0) {
+      dir.subVectors(points[1], p);
+    } else if (i === points.length - 1) {
+      dir.subVectors(p, points[i - 1]);
+    } else {
+      const d1 = new THREE.Vector3().subVectors(p, points[i - 1]).normalize();
+      const d2 = new THREE.Vector3().subVectors(points[i + 1], p).normalize();
+      dir.addVectors(d1, d2);
+      if (dir.lengthSq() < 1e-5) {
+        dir.copy(d2);
+      }
+    }
+    dir.y = 0;
+    dir.normalize();
+
+    // Perpendicular vector on XZ floor plane
+    const perpX = -dir.z;
+    const perpZ = dir.x;
+
+    // Account for corner miter widening subtly
+    const leftX = p.x + perpX * halfWidth;
+    const leftZ = p.z + perpZ * halfWidth;
+    const rightX = p.x - perpX * halfWidth;
+    const rightZ = p.z - perpZ * halfWidth;
+
+    positions.push(leftX, p.y + yOffset, leftZ);
+    positions.push(rightX, p.y + yOffset, rightZ);
+
+    uvs.push(accumLen, 0);
+    uvs.push(accumLen, 1);
+
+    if (i < points.length - 1) {
+      const base = i * 2;
+      indices.push(base, base + 1, base + 2);
+      indices.push(base + 1, base + 3, base + 2);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return { geometry, totalLength: Math.max(0.5, accumLen) };
+}
+
+/**
+ * Builds the animated emerald/cyan floor guidance path from the Comptoir to the target cabinet,
+ * plus a crisp floating Sprite badge anchored directly over the exact target shelf/drawer.
+ */
+export function buildGuidancePathVisuals(params: {
+  waypoints: Vector3Tuple[];
+  targetWorldPos: Vector3Tuple;
+  targetNormal: Vector3Tuple;
+  labelTitle: string;
+  labelSubtitle: string;
+  accentColor: string;
+  isDark: boolean;
+  maxAnisotropy: number;
+}): GuidancePathVisuals {
+  const {
+    waypoints,
+    targetWorldPos,
+    targetNormal,
+    labelTitle,
+    labelSubtitle,
+    accentColor,
+    isDark,
+    maxAnisotropy,
+  } = params;
+
+  const group = new THREE.Group();
+  const geometries: THREE.BufferGeometry[] = [];
+  const materials: THREE.Material[] = [];
+  const textures: THREE.Texture[] = [];
+
+  let chevronTex: THREE.CanvasTexture | null = null;
+  let endRingMesh: THREE.Mesh | null = null;
+  let endRingMat: THREE.MeshBasicMaterial | null = null;
+
+  if (waypoints.length >= 2) {
+    const smoothPts = smoothFloorWaypoints(waypoints);
+
+    // Subtle soft wider floor under-glow ribbon
+    const { geometry: glowGeo } = buildFloorRibbonGeometry(smoothPts, 0.34, -0.004);
+    geometries.push(glowGeo);
+    const glowMat = new THREE.MeshBasicMaterial({
+      color: isDark ? 0x10b981 : 0x059669,
+      transparent: true,
+      opacity: isDark ? 0.24 : 0.16,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.push(glowMat);
+    const glowMesh = new THREE.Mesh(glowGeo, glowMat);
+    glowMesh.renderOrder = 3;
+    group.add(glowMesh);
+
+    // Crisp animated chevron ribbon
+    const { geometry: pathGeo } = buildFloorRibbonGeometry(smoothPts, 0.22, 0.0);
+    geometries.push(pathGeo);
+    chevronTex = createFloorChevronTexture(isDark, maxAnisotropy);
+    chevronTex.repeat.set(1.25, 1);
+    textures.push(chevronTex);
+
+    const pathMat = new THREE.MeshBasicMaterial({
+      map: chevronTex,
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.push(pathMat);
+    const pathMesh = new THREE.Mesh(pathGeo, pathMat);
+    pathMesh.renderOrder = 4;
+    group.add(pathMesh);
+
+    // Start ring at Comptoir
+    const startPt = waypoints[0];
+    const startRingGeo = new THREE.RingGeometry(0.16, 0.25, 28);
+    geometries.push(startRingGeo);
+    const startRingMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.push(startRingMat);
+    const startRing = new THREE.Mesh(startRingGeo, startRingMat);
+    startRing.rotation.x = -Math.PI / 2;
+    startRing.position.set(startPt.x, startPt.y + 0.002, startPt.z);
+    startRing.renderOrder = 4;
+    group.add(startRing);
+
+    // Destination pulsing ring right in front of the target cabinet
+    const endPt = waypoints[waypoints.length - 1];
+    const endRingGeo = new THREE.RingGeometry(0.22, 0.34, 32);
+    geometries.push(endRingGeo);
+    endRingMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.push(endRingMat);
+    endRingMesh = new THREE.Mesh(endRingGeo, endRingMat);
+    endRingMesh.rotation.x = -Math.PI / 2;
+    endRingMesh.position.set(endPt.x, endPt.y + 0.003, endPt.z);
+    endRingMesh.renderOrder = 5;
+    group.add(endRingMesh);
+  }
+
+  // Floating 3D Sprite Label directly in front & slightly above the exact compartment
+  const labelTex = createFloatingLabelTexture({
+    title: labelTitle,
+    subtitle: labelSubtitle,
+    accentColor,
+    isDark,
+    maxAnisotropy,
+  });
+  textures.push(labelTex);
+
+  const spriteMat = new THREE.SpriteMaterial({
+    map: labelTex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  materials.push(spriteMat);
+
+  const sprite = new THREE.Sprite(spriteMat);
+  const baseLabelY = targetWorldPos.y + 0.34;
+  sprite.position.set(
+    targetWorldPos.x + targetNormal.x * 0.42,
+    baseLabelY,
+    targetWorldPos.z + targetNormal.z * 0.42
+  );
+  sprite.scale.set(1.42, 0.426, 1);
+  sprite.renderOrder = 25;
+  group.add(sprite);
+
+  const update = (elapsedSec: number) => {
+    if (chevronTex) {
+      chevronTex.offset.x = -(elapsedSec * 1.15) % 1;
+    }
+    const wave = 0.5 + 0.5 * Math.sin(elapsedSec * 4.5);
+    if (endRingMesh && endRingMat) {
+      const s = 0.92 + wave * 0.24;
+      endRingMesh.scale.set(s, s, 1);
+      endRingMat.opacity = 0.55 + wave * 0.4;
+    }
+    sprite.position.y = baseLabelY + Math.sin(elapsedSec * 2.8) * 0.024;
+  };
+
+  const dispose = () => {
+    for (const g of geometries) g.dispose();
+    for (const m of materials) m.dispose();
+    for (const t of textures) t.dispose();
+  };
+
+  return { group, update, dispose };
 }

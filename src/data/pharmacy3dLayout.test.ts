@@ -4,11 +4,14 @@ import {
   CAMERA_PRESETS,
   DEFAULT_PHARMACY_3D_LAYOUT,
   applyLayoutStructureParams,
+  buildGuidanceRouteInfo,
   cloneDefault3DLayout,
+  formatCompact3DLocationBadge,
   formatFull3DLocation,
   getCameraViewForUnit,
   getFocusedUnitIds,
   getUnitZoneColor,
+  inferFallback3DLocation,
   resolveMedication3DLocation,
   sanitizePharmacy3DLayout,
 } from './pharmacy3dLayout.ts';
@@ -223,5 +226,38 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     )!;
     assert.equal(upgradedRightFace.name, 'Placard 2-Droite (Face Droite)');
     assert.equal(upgradedRightFace.shortLabel, 'Placard 2-D (D)');
+  });
+
+  it('builds compact 3D badges, floor guidance routes from Comptoir, and fallback 3D targets', () => {
+    const layout = cloneDefault3DLayout();
+
+    // Augmentin -> Entrée arrière › Allée 1 › Placard 1-Gauche › Étagère 1
+    const placard1G = layout.units.find((u) => u.id === 'placard-1-gauche')!;
+    assert.equal(
+      formatCompact3DLocationBadge(placard1G, 'shelf', 3),
+      'Allée 1 · Placard 1-G · Ét. 3'
+    );
+    const aisleRoute = buildGuidanceRouteInfo(placard1G, 'shelf', 1);
+    assert.equal(
+      aisleRoute.routeText,
+      'Entrée arrière › Allée 1 › Placard 1-Gauche › Étagère 1'
+    );
+    assert.ok(aisleRoute.waypoints.some((w) => w.x === 0 && w.z < 1.4));
+
+    // Parapharmacie route stays in front corridor (does not clip through Entrée arrière)
+    const para = layout.units.find((u) => u.id === 'parapharmacie')!;
+    const paraRoute = buildGuidanceRouteInfo(para, 'shelf', 1);
+    assert.match(paraRoute.routeText, /^Côté Parapharmacie/);
+    assert.ok(paraRoute.waypoints.every((w) => w.z >= 1.2));
+
+    // Fallback 3D inference for unknown meds
+    const siropTarget = inferFallback3DLocation('Sirop Touplex', layout, ZONES)!;
+    assert.equal(siropTarget.zoneId, 'sirops');
+    assert.equal(siropTarget.unitId, 'placard-2-droite-face-droite');
+
+    const generalZ = inferFallback3DLocation('Zyrtecine', layout, ZONES)!;
+    assert.equal(generalZ.zoneId, 'general-az');
+    assert.equal(generalZ.unitId, 'placard-2-droite');
+    assert.equal(generalZ.letterHint, 'Z');
   });
 });

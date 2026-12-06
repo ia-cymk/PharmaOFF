@@ -65,6 +65,36 @@ export function damerauLevenshtein(a: string, b: string): number {
   return dp[m][n];
 }
 
+const MEDICATION_ALIASES: Record<string, string[]> = {
+  'doliprane-1000': ['paracetamol', 'doli', 'dolipran', 'efferalgan', 'dafalgan', 'fievre', 'douleur'],
+  'panadol-1000': ['paracetamol', 'panadol extra', 'panadol advance', 'cafeine'],
+  'augmentin-1g': ['amoxicilline', 'amox', 'augm', 'amox clav', 'clavulanique', 'atb'],
+  'curam-1g': ['amoxicilline', 'amox', 'amox clav', 'generique augmentin', 'atb'],
+  'flagyl-500': ['metronidazole', 'flaygl', 'dentaire', 'abces dentaire'],
+  'zithromax-250': ['azithromycine', 'zithro', 'macrolide', 'atb'],
+  'fucidine-creme': ['acide fusidique', 'fucidin', 'creme antibiotique', 'impetigo'],
+  'voltarene-emulgel': ['diclofenac', 'voltaren', 'emulgel', 'entorse', 'tendinite', 'ains'],
+  'pansoral-gel': ['aphte', 'gel buccal', 'douleur gencive'],
+  'maxilase-sirop': ['alpha amylase', 'mal de gorge', 'angine'],
+  'rhinathiol-sirop': ['carbocisteine', 'toux grasse', 'glaires', 'mucolytique'],
+  'toplexil-sirop': ['oxomemazine', 'toux seche', 'antitussif'],
+  'gaviscon-suspension': ['alginate', 'reflux', 'rgo', 'brulure estomac', 'aigreur'],
+  'duphalac-sirop': ['lactulose', 'constipation', 'laxatif'],
+  'smecta-3g': ['diosmectite', 'diarrhee', 'gastro', 'argile'],
+  'ultra-levure-200': ['saccharomyces', 'probiotique', 'flore intestinale', 'ultra levure'],
+  'fervex-adulte': ['rhume', 'etat grippal', 'nez qui coule'],
+  'zyrtec-10': ['cetirizine', 'allergie', 'rhinite allergique', 'urticaire', 'eternuement'],
+  'ventoline-spray': ['salbutamol', 'ventolin', 'asthme', 'crise asthme', 'bouffee', 'inhalateur'],
+  'spasfon-lyoc': ['phloroglucinol', 'spasme', 'crampe', 'regles douloureuses', 'colique', 'lyoc'],
+  'tobrex-collyre': ['tobramycine', 'conjonctivite', 'oeil rouge', 'collyre'],
+  'maxidrol-collyre': ['dexamethasone', 'neomycine', 'corticoide oeil', 'collyre'],
+  'lantus-solostar': ['insuline', 'glargine', 'stylo insuline', 'diabete'],
+  'vaxigrip-tetra': ['vaccin grippe', 'antigrippal', 'grippe'],
+  'anthelios-uvmune-400': ['la roche posay', 'lrp', 'ecran solaire', 'creme solaire', 'spf 50'],
+  'bioderma-crealine-h2o': ['eau micellaire', 'demaquillant', 'bioderma', 'crealine'],
+  'serum-physio-gilbert': ['chlorure de sodium', 'nacl', 'unidose', 'lavage nez', 'serum phy'],
+};
+
 function scoreField(queryNorm: string, queryPhonetic: string, rawField: string, weight: number): number {
   const fieldNorm = normalizeText(rawField);
   if (!fieldNorm) return 0;
@@ -77,6 +107,12 @@ function scoreField(queryNorm: string, queryPhonetic: string, rawField: string, 
   // Starts with query
   if (fieldNorm.startsWith(queryNorm)) {
     return 88 * weight;
+  }
+
+  // Word-prefix match inside field
+  const fieldWords = fieldNorm.split(' ');
+  if (fieldWords.some((w) => w.startsWith(queryNorm))) {
+    return 82 * weight;
   }
 
   // Substring match
@@ -161,8 +197,8 @@ function scoreField(queryNorm: string, queryPhonetic: string, rawField: string, 
 }
 
 /**
- * Searches medications across nomCommercial, DCI, classeTherapeutique, and formeGalenique,
- * optionally filtered by zoneId ('all' for no zone filter).
+ * Searches medications across nomCommercial, DCI, aliases, dosage, classeTherapeutique,
+ * and formeGalenique, optionally filtered by zoneId ('all' for no zone filter).
  */
 export function searchMedications(
   medications: Medication[],
@@ -187,12 +223,29 @@ export function searchMedications(
   const results: SearchMatch[] = [];
 
   for (const med of zoneFiltered) {
+    const aliasList = [
+      ...(med.aliases ?? []),
+      ...(MEDICATION_ALIASES[med.id] ?? []),
+    ];
+
+    let bestAliasScore = 0;
+    for (const alias of aliasList) {
+      bestAliasScore = Math.max(
+        bestAliasScore,
+        scoreField(queryNorm, queryPhonetic, alias, 1.02)
+      );
+    }
+
+    const combinedNameAndDosage = `${med.nomCommercial} ${med.dosage} ${med.dci}`;
+
     const scores: Array<{
       field: 'nomCommercial' | 'dci' | 'classeTherapeutique' | 'formeGalenique';
       score: number;
     }> = [
       { field: 'nomCommercial', score: scoreField(queryNorm, queryPhonetic, med.nomCommercial, 1.35) },
       { field: 'dci', score: scoreField(queryNorm, queryPhonetic, med.dci, 1.15) },
+      { field: 'nomCommercial', score: scoreField(queryNorm, queryPhonetic, combinedNameAndDosage, 1.08) },
+      { field: 'dci', score: bestAliasScore },
       { field: 'classeTherapeutique', score: scoreField(queryNorm, queryPhonetic, med.classeTherapeutique, 0.95) },
       { field: 'formeGalenique', score: scoreField(queryNorm, queryPhonetic, med.formeGalenique, 0.9) },
     ];
@@ -234,6 +287,43 @@ export function getAlphabeticalGuidance(zone: Zone, query: string): string {
     return zone.regleClassement;
   }
   return `Classement alphabétique : cherchez directement à la lettre « ${initial} »`;
+}
+
+/**
+ * Infers the most likely pharmacy zone ID from an unknown medication query
+ * based on galenic keywords or common therapeutic prefixes.
+ */
+export function inferProbableZoneId(query: string, zones: Zone[]): string {
+  const norm = normalizeText(query);
+  const available = new Set(zones.map((z) => z.id));
+  const pickIfExists = (id: string) => (available.has(id) ? id : zones[0]?.id ?? 'general-az');
+
+  if (!norm) return pickIfExists('general-az');
+
+  if (/\b(sirop|buvable|suspension|solut|toux|mucolyt|antituss|gaviscon|duphalac)\b/.test(norm)) {
+    return pickIfExists('sirops');
+  }
+  if (/\b(pommade|creme|gel|baume|ovule|suppo|dermo|mycos|cutane|topique)\b/.test(norm)) {
+    return pickIfExists('pommades');
+  }
+  if (/\b(collyre|ophtal|oeil|yeux|auricul|oreille|nasal|larmes|goutte)\b/.test(norm)) {
+    return pickIfExists('collyres');
+  }
+  if (/\b(frigo|vaccin|insuline|stylo|froid|ovitrelle|glargine)\b/.test(norm)) {
+    return pickIfExists('frigo');
+  }
+  if (/\b(solaire|spf|ecran|micellaire|demaquill|parapharma|bioderma|avene|cerave|uriage|roche posay)\b/.test(norm)) {
+    return pickIfExists('parapharmacie');
+  }
+  if (
+    /\b(atb|antibio|amox|clav|cefix|cefuro|ceftri|cipro|oflox|levo|azithro|clarithro|josac|rovamyc|peni|clamoxyl|orelox|pyostacine|bactrim)\b/.test(
+      norm
+    )
+  ) {
+    return pickIfExists('atb-az');
+  }
+
+  return pickIfExists('general-az');
 }
 
 /**

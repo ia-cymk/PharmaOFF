@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   ArrowRight,
+  BookOpen,
   Camera,
   Check,
   Crosshair,
@@ -12,13 +13,17 @@ import {
   EyeOff,
   Layers,
   Minus,
+  Navigation,
   Plus,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import {
   CAMERA_PRESETS,
+  buildGuidanceRouteInfo,
+  formatCompact3DLocationBadge,
   formatCompartmentName,
   formatFull3DLocation,
   getCameraPresetForUnit,
@@ -30,18 +35,22 @@ import {
   type AisleId,
   type CameraPresetId,
   type CompartmentType,
+  type Fallback3DTarget,
   type Furniture3DUnit,
   type Pharmacy3DLayoutConfig,
   type Vector3Tuple,
 } from '../data/pharmacy3dLayout';
 import type { Medication, Zone } from '../data/pharmacyData';
 import {
+  buildGuidancePathVisuals,
   buildPharmacy3DScene,
   createSkyGradientTexture,
   makeCompartmentKey,
   type BuiltCompartment,
   type BuiltPharmacyScene,
+  type GuidancePathVisuals,
 } from '../utils/pharmacy3dSceneBuilder';
+import { searchMedications } from '../utils/fuzzySearch';
 
 export interface SelectedCompartmentState {
   unitId: string;
@@ -62,6 +71,9 @@ interface Pharmacy3DMapProps {
   zones: Zone[];
   medications: Medication[];
   highlightedMedication: Medication | null;
+  fallbackTarget?: Fallback3DTarget | null;
+  onHighlightMedication?: (medication: Medication) => void;
+  onAddFallbackMedication?: (query: string, zoneId: string) => void;
   onClearHighlight: () => void;
   onSelectMedication: (medication: Medication) => void;
   onPlaceMedicationHere: (prefill: PlaceMedication3DPrefill) => void;
@@ -184,6 +196,9 @@ export function Pharmacy3DMap({
   zones,
   medications,
   highlightedMedication,
+  fallbackTarget = null,
+  onHighlightMedication,
+  onAddFallbackMedication,
   onClearHighlight,
   onSelectMedication,
   onPlaceMedicationHere,
@@ -192,7 +207,13 @@ export function Pharmacy3DMap({
   isDark,
 }: Pharmacy3DMapProps) {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const search3dInputRef = useRef<HTMLInputElement | null>(null);
+  const search3dContainerRef = useRef<HTMLDivElement | null>(null);
+
   const [webglError, setWebglError] = useState<string | null>(null);
+  const [search3dQuery, setSearch3dQuery] = useState('');
+  const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
+  const [internalHighlightedMed, setInternalHighlightedMed] = useState<Medication | null>(null);
 
   const [activePreset, setActivePreset] = useState<CameraPresetId>('global');
   const [isolatedAisle, setIsolatedAisle] = useState<AisleId | null>(null);
@@ -204,6 +225,8 @@ export function Pharmacy3DMap({
   const [isEditingRule, setIsEditingRule] = useState(false);
   const [ruleDraft, setRuleDraft] = useState('');
 
+  const activeHighlightedMedication = highlightedMedication ?? internalHighlightedMed;
+
   const zonesById = useMemo(
     () => Object.fromEntries(zones.map((z) => [z.id, z])),
     [zones]
@@ -213,6 +236,26 @@ export function Pharmacy3DMap({
     () => Object.fromEntries(layout.units.map((u) => [u.id, u])),
     [layout.units]
   );
+
+  // Quick 3D search dropdown results (triggered from 2 characters, max 5 results)
+  const quickSearchResults = useMemo(() => {
+    if (search3dQuery.trim().length < 2) return [];
+    return searchMedications(medications, search3dQuery, 'all').slice(0, 5);
+  }, [medications, search3dQuery]);
+
+  // Close 3D quick search dropdown when tapping outside
+  useEffect(() => {
+    const handleOutsidePointer = (event: PointerEvent) => {
+      if (
+        search3dContainerRef.current &&
+        !search3dContainerRef.current.contains(event.target as Node)
+      ) {
+        setIsSearchDropdownOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointer);
+    return () => document.removeEventListener('pointerdown', handleOutsidePointer);
+  }, []);
 
   // Map every medication to its resolved 3D compartment key & unitId
   const { medsByCompartment, medsByUnit, medCountsByCompartment } = useMemo(() => {
@@ -250,11 +293,72 @@ export function Pharmacy3DMap({
     };
   }, [medications, layout]);
 
-  // Resolved pulsing target when arriving via "Voir en 3D"
+  // Resolved pulsing target when arriving via "Voir en 3D" or quick 3D search
   const resolvedHighlight = useMemo(() => {
-    if (!highlightedMedication) return null;
-    return resolveMedication3DLocation(highlightedMedication, layout);
-  }, [highlightedMedication, layout]);
+    if (!activeHighlightedMedication) return null;
+    return resolveMedication3DLocation(activeHighlightedMedication, layout);
+  }, [activeHighlightedMedication, layout]);
+
+  // Unified guidance target (either a real medication or a fallback rule cabinet)
+  const activeGuidance = useMemo(() => {
+    if (activeHighlightedMedication && resolvedHighlight) {
+      const unit = unitsById[resolvedHighlight.unitId];
+      if (!unit) return null;
+      const zone = zonesById[activeHighlightedMedication.zoneId] ?? zonesById[unit.zoneId];
+      const route = buildGuidanceRouteInfo(
+        unit,
+        resolvedHighlight.compartmentType,
+        resolvedHighlight.compartmentIndex
+      );
+      return {
+        kind: 'medication' as const,
+        key: `med:${activeHighlightedMedication.id}:${resolvedHighlight.unitId}:${resolvedHighlight.compartmentType}:${resolvedHighlight.compartmentIndex}`,
+        medication: activeHighlightedMedication,
+        unit,
+        unitId: resolvedHighlight.unitId,
+        compartmentType: resolvedHighlight.compartmentType,
+        compartmentIndex: resolvedHighlight.compartmentIndex,
+        displayName:
+          activeHighlightedMedication.dosage &&
+          activeHighlightedMedication.dosage !== 'Standard'
+            ? `${activeHighlightedMedication.nomCommercial} ${activeHighlightedMedication.dosage}`
+            : activeHighlightedMedication.nomCommercial,
+        spriteSubtitle: formatCompartmentName(
+          unit,
+          resolvedHighlight.compartmentType,
+          resolvedHighlight.compartmentIndex
+        ),
+        accentColor: zone?.couleur ?? getUnitZoneColor(unit, zonesById),
+        route,
+      };
+    }
+
+    if (fallbackTarget) {
+      const unit = unitsById[fallbackTarget.unitId];
+      if (!unit) return null;
+      const zone = zonesById[fallbackTarget.zoneId] ?? zonesById[unit.zoneId];
+      const route = buildGuidanceRouteInfo(
+        unit,
+        fallbackTarget.compartmentType,
+        fallbackTarget.compartmentIndex
+      );
+      return {
+        kind: 'fallback' as const,
+        key: `fallback:${fallbackTarget.query}:${fallbackTarget.unitId}:${fallbackTarget.compartmentType}:${fallbackTarget.compartmentIndex}`,
+        fallback: fallbackTarget,
+        unit,
+        unitId: fallbackTarget.unitId,
+        compartmentType: fallbackTarget.compartmentType,
+        compartmentIndex: fallbackTarget.compartmentIndex,
+        displayName: fallbackTarget.query,
+        spriteSubtitle: fallbackTarget.reason,
+        accentColor: zone?.couleur ?? getUnitZoneColor(unit, zonesById),
+        route,
+      };
+    }
+
+    return null;
+  }, [activeHighlightedMedication, resolvedHighlight, fallbackTarget, unitsById, zonesById]);
 
   // Mutable refs for Three.js engine (prevents canvas teardown on React state updates)
   const engineRef = useRef<{
@@ -267,6 +371,7 @@ export function Pharmacy3DMap({
     keyLight: THREE.DirectionalLight;
     rimLight: THREE.DirectionalLight;
     built: BuiltPharmacyScene | null;
+    guidanceVisual: GuidancePathVisuals | null;
     isSoftwareGl: boolean;
     requestRender: () => void;
     transition: CameraTransitionState | null;
@@ -284,15 +389,24 @@ export function Pharmacy3DMap({
   isolationEnabledRef.current = isolationEnabled;
 
   // Compute which units are currently opaque (null = all opaque)
+  // During active medication guidance, isolate ONLY the target unit so opposing cabinets become 15% transparent
   const focusedUnitIds = useMemo(() => {
     if (!isolationEnabled) return null;
-    if ((activePreset === 'global' || activePreset === 'top') && !isolatedAisle && !selectedCompartment) {
+    if (
+      (activePreset === 'global' || activePreset === 'top') &&
+      !isolatedAisle &&
+      !selectedCompartment &&
+      !activeGuidance
+    ) {
       return null;
     }
+    if (activeGuidance && activePreset !== 'global' && activePreset !== 'top') {
+      return new Set([activeGuidance.unitId]);
+    }
     const focusedUnit =
-      selectedCompartment?.unitId ?? (isolatedAisle ? null : resolvedHighlight?.unitId ?? null);
+      selectedCompartment?.unitId ?? (isolatedAisle ? null : activeGuidance?.unitId ?? null);
     return getFocusedUnitIds(layout, isolatedAisle, focusedUnit);
-  }, [isolationEnabled, activePreset, layout, isolatedAisle, selectedCompartment, resolvedHighlight]);
+  }, [isolationEnabled, activePreset, layout, isolatedAisle, selectedCompartment, activeGuidance]);
 
   const pendingCameraViewRef = useRef<{
     position: Vector3Tuple;
@@ -320,7 +434,7 @@ export function Pharmacy3DMap({
     []
   );
 
-  // Smoothly focus camera directly onto a specific compartment (used by double-tap, Focus button, and "Voir en 3D")
+  // Smoothly focus camera directly onto a specific compartment (used by double-tap, Focus button, and search)
   const focusCompartment = useCallback(
     (
       unitId: string,
@@ -353,30 +467,64 @@ export function Pharmacy3DMap({
     [animateCameraTo]
   );
 
-  // Trigger camera glide, isolation, and selection when highlightedMedication changes ("Voir en 3D")
+  // Trigger camera glide, isolation, and selection when activeGuidance changes ("Voir en 3D" / search / fallback)
+  const lastFocusedGuidanceKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!resolvedHighlight) return;
-    const unit = unitsById[resolvedHighlight.unitId];
-    if (!unit) return;
+    if (!activeGuidance) {
+      lastFocusedGuidanceKeyRef.current = null;
+      return;
+    }
+    if (lastFocusedGuidanceKeyRef.current === activeGuidance.key) {
+      return;
+    }
+    lastFocusedGuidanceKeyRef.current = activeGuidance.key;
 
     setSelectedCompartment({
-      unitId: resolvedHighlight.unitId,
-      compartmentType: resolvedHighlight.compartmentType,
-      compartmentIndex: resolvedHighlight.compartmentIndex,
+      unitId: activeGuidance.unitId,
+      compartmentType: activeGuidance.compartmentType,
+      compartmentIndex: activeGuidance.compartmentIndex,
     });
-    setActivePreset(getCameraPresetForUnit(unit));
-    setIsolatedAisle(unit.aisle);
+    setActivePreset(getCameraPresetForUnit(activeGuidance.unit));
+    setIsolatedAisle(activeGuidance.unit.aisle);
     setIsolationEnabled(true);
     setIsEditingRule(false);
 
     focusCompartment(
-      resolvedHighlight.unitId,
-      resolvedHighlight.compartmentType,
-      resolvedHighlight.compartmentIndex,
-      1.25,
+      activeGuidance.unitId,
+      activeGuidance.compartmentType,
+      activeGuidance.compartmentIndex,
+      1.32,
       CAMERA_GLIDE_MS
     );
-  }, [resolvedHighlight, unitsById, focusCompartment]);
+  }, [activeGuidance, focusCompartment]);
+
+  const handleSelectQuick3DResult = useCallback(
+    (medication: Medication) => {
+      setSearch3dQuery(medication.nomCommercial);
+      setIsSearchDropdownOpen(false);
+      search3dInputRef.current?.blur();
+      // Force re-focus even if selecting the same medication again
+      lastFocusedGuidanceKeyRef.current = null;
+      if (onHighlightMedication) {
+        onHighlightMedication(medication);
+      } else {
+        setInternalHighlightedMed(medication);
+      }
+    },
+    [onHighlightMedication]
+  );
+
+  const handleClear3DSearchAndFocus = useCallback(() => {
+    setSearch3dQuery('');
+    setIsSearchDropdownOpen(false);
+    search3dInputRef.current?.focus();
+  }, []);
+
+  const handleClearAllGuidance = useCallback(() => {
+    setInternalHighlightedMed(null);
+    lastFocusedGuidanceKeyRef.current = null;
+    onClearHighlight();
+  }, [onClearHighlight]);
 
   // Select a camera preset from the horizontal bar
   const handleSelectCameraPreset = useCallback(
@@ -428,11 +576,11 @@ export function Pharmacy3DMap({
   const handleFocusSelected = useCallback(() => {
     const targetComp =
       selectedCompartment ??
-      (resolvedHighlight
+      (activeGuidance
         ? {
-            unitId: resolvedHighlight.unitId,
-            compartmentType: resolvedHighlight.compartmentType,
-            compartmentIndex: resolvedHighlight.compartmentIndex,
+            unitId: activeGuidance.unitId,
+            compartmentType: activeGuidance.compartmentType,
+            compartmentIndex: activeGuidance.compartmentIndex,
           }
         : null);
 
@@ -458,7 +606,7 @@ export function Pharmacy3DMap({
     handleSelectCameraPreset(fallbackPresetId);
   }, [
     selectedCompartment,
-    resolvedHighlight,
+    activeGuidance,
     unitsById,
     focusCompartment,
     activePreset,
@@ -752,9 +900,12 @@ export function Pharmacy3DMap({
           needsMoreFrames = true;
         }
 
-        // Update pulse glow if a medication compartment is pulsing
-        if (engine?.pulseActive && engine.pulsingKey) {
-          syncVisualStates(now / 1000);
+        // Update pulse glow & animated 3D guidance path/sprite
+        if (engine?.pulseActive && (engine.pulsingKey || engine.guidanceVisual)) {
+          if (engine.pulsingKey) {
+            syncVisualStates(now / 1000);
+          }
+          engine.guidanceVisual?.update(now / 1000);
           needsMoreFrames = true;
         }
 
@@ -802,6 +953,7 @@ export function Pharmacy3DMap({
       keyLight,
       rimLight,
       built: null,
+      guidanceVisual: null,
       isSoftwareGl,
       requestRender,
       transition: null,
@@ -1007,6 +1159,12 @@ export function Pharmacy3DMap({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
+      if (engineRef.current?.guidanceVisual) {
+        scene.remove(engineRef.current.guidanceVisual.group);
+        engineRef.current.guidanceVisual.dispose();
+        engineRef.current.guidanceVisual = null;
+      }
+
       if (engineRef.current?.built) {
         scene.remove(engineRef.current.built.root);
         engineRef.current.built.dispose();
@@ -1090,18 +1248,84 @@ export function Pharmacy3DMap({
           selectedCompartment.compartmentIndex
         )
       : null;
-    engine.pulsingKey = resolvedHighlight
+    engine.pulsingKey = activeGuidance
       ? makeCompartmentKey(
-          resolvedHighlight.unitId,
-          resolvedHighlight.compartmentType,
-          resolvedHighlight.compartmentIndex
+          activeGuidance.unitId,
+          activeGuidance.compartmentType,
+          activeGuidance.compartmentIndex
         )
       : null;
-    engine.pulseActive = Boolean(engine.pulsingKey);
+    engine.pulseActive = Boolean(engine.pulsingKey || engine.guidanceVisual);
 
     engine.syncVisualStates(performance.now() / 1000);
     engine.requestRender();
-  }, [focusedUnitIds, selectedCompartment, resolvedHighlight]);
+  }, [focusedUnitIds, selectedCompartment, activeGuidance]);
+
+  // Build / dispose animated glowing floor guidance path & floating 3D compartment label
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+
+    if (engine.guidanceVisual) {
+      engine.scene.remove(engine.guidanceVisual.group);
+      engine.guidanceVisual.dispose();
+      engine.guidanceVisual = null;
+    }
+
+    if (!activeGuidance || !engine.built) {
+      engine.pulseActive = Boolean(engine.pulsingKey);
+      engine.requestRender();
+      return;
+    }
+
+    const compKey = makeCompartmentKey(
+      activeGuidance.unitId,
+      activeGuidance.compartmentType,
+      activeGuidance.compartmentIndex
+    );
+    const builtComp = engine.built.compartmentsByKey.get(compKey);
+    const builtUnit = engine.built.unitsById.get(activeGuidance.unitId);
+
+    const targetWorldPos: Vector3Tuple = {
+      x: activeGuidance.unit.position.x,
+      y: activeGuidance.unit.dimensions.height * 0.55,
+      z: activeGuidance.unit.position.z,
+    };
+
+    if (builtComp && builtUnit) {
+      builtUnit.group.updateMatrixWorld(true);
+      _scratchWorldCenter.copy(builtComp.localCenter).applyMatrix4(builtUnit.group.matrixWorld);
+      targetWorldPos.x = _scratchWorldCenter.x;
+      targetWorldPos.y = _scratchWorldCenter.y;
+      targetWorldPos.z = _scratchWorldCenter.z;
+    }
+
+    const fx = Math.sin(activeGuidance.unit.rotationY);
+    const fz = Math.cos(activeGuidance.unit.rotationY);
+    const routeWithTarget = buildGuidanceRouteInfo(
+      activeGuidance.unit,
+      activeGuidance.compartmentType,
+      activeGuidance.compartmentIndex,
+      targetWorldPos
+    );
+
+    const visual = buildGuidancePathVisuals({
+      waypoints: routeWithTarget.waypoints,
+      targetWorldPos,
+      targetNormal: { x: fx, y: 0, z: fz },
+      labelTitle: activeGuidance.displayName,
+      labelSubtitle: activeGuidance.spriteSubtitle,
+      accentColor: activeGuidance.accentColor,
+      isDark,
+      maxAnisotropy: engine.renderer.capabilities.getMaxAnisotropy(),
+    });
+
+    engine.scene.add(visual.group);
+    engine.guidanceVisual = visual;
+    engine.pulseActive = true;
+    visual.update(performance.now() / 1000);
+    engine.requestRender();
+  }, [activeGuidance, layout, zonesById, isDark]);
 
   // Selected unit & compartment details for the Bottom Sheet
   const selectedUnit: Furniture3DUnit | null = selectedCompartment
@@ -1146,8 +1370,8 @@ export function Pharmacy3DMap({
   const handleCloseSheet = () => {
     setSelectedCompartment(null);
     setIsEditingRule(false);
-    if (highlightedMedication) {
-      onClearHighlight();
+    if (activeHighlightedMedication || fallbackTarget) {
+      handleClearAllGuidance();
     }
   };
 
@@ -1164,42 +1388,212 @@ export function Pharmacy3DMap({
     setIsEditingRule(false);
   };
 
+  const showQuickDropdown =
+    isSearchDropdownOpen && search3dQuery.trim().length >= 2;
+
   return (
-    <div className="space-y-3" data-testid="pharmacy-3d-container">
-      {/* Active Medication 3D Guidance Banner */}
-      {highlightedMedication && resolvedHighlight && (
+    <div className="space-y-2.5" data-testid="pharmacy-3d-container">
+      {/* Compact Floating 3D Quick Search Bar */}
+      <div ref={search3dContainerRef} className="relative z-30">
+        <div className="relative flex items-center rounded-2xl border-2 border-slate-200 bg-white shadow-sm transition-colors focus-within:border-[#047857] dark:border-slate-700 dark:bg-[#131C2B] dark:focus-within:border-emerald-400">
+          <label htmlFor="pharmacy-3d-quick-search" className="sr-only">
+            Trouver un médicament en 3D
+          </label>
+          <Search
+            className="pointer-events-none ml-3.5 h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+            aria-hidden="true"
+          />
+          <input
+            ref={search3dInputRef}
+            id="pharmacy-3d-quick-search"
+            data-testid="map3d-quick-search-input"
+            type="search"
+            inputMode="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={search3dQuery}
+            onFocus={() => setIsSearchDropdownOpen(true)}
+            onChange={(e) => {
+              setSearch3dQuery(e.target.value);
+              setIsSearchDropdownOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && quickSearchResults.length > 0) {
+                e.preventDefault();
+                handleSelectQuick3DResult(quickSearchResults[0].medication);
+              } else if (e.key === 'Escape') {
+                setIsSearchDropdownOpen(false);
+                search3dInputRef.current?.blur();
+              }
+            }}
+            placeholder="Trouver un médicament en 3D..."
+            className="h-11 w-full bg-transparent px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden"
+          />
+          {search3dQuery.length > 0 && (
+            <button
+              type="button"
+              onClick={handleClear3DSearchAndFocus}
+              aria-label="Effacer et chercher le médicament suivant"
+              data-testid="map3d-quick-search-clear"
+              className="mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white transition-transform hover:bg-slate-800 active:scale-95 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* Instant 5-Result Dropdown */}
+        {showQuickDropdown && (
+          <div
+            role="listbox"
+            aria-label="Résultats rapides en 3D"
+            data-testid="map3d-quick-search-dropdown"
+            className="absolute inset-x-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-[#131C2B]"
+          >
+            {quickSearchResults.length === 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+                <span>Aucun médicament trouvé pour « {search3dQuery.trim()} »</span>
+                {onAddFallbackMedication && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const q = search3dQuery.trim();
+                      setIsSearchDropdownOpen(false);
+                      search3dInputRef.current?.blur();
+                      onAddFallbackMedication(q, 'general-az');
+                    }}
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-xs font-bold text-white hover:bg-[#065F46]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ajouter</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {quickSearchResults.map(({ medication }, index) => {
+                  const loc = resolveMedication3DLocation(medication, layout);
+                  const unit = loc ? unitsById[loc.unitId] : undefined;
+                  const zone = zonesById[medication.zoneId] ?? (unit ? zonesById[unit.zoneId] : undefined);
+                  const badgeText =
+                    loc && unit
+                      ? formatCompact3DLocationBadge(unit, loc.compartmentType, loc.compartmentIndex)
+                      : medication.emplacementExact;
+
+                  return (
+                    <button
+                      key={medication.id}
+                      type="button"
+                      role="option"
+                      aria-selected={index === 0}
+                      onClick={() => handleSelectQuick3DResult(medication)}
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-emerald-50/70 active:bg-emerald-100/70 dark:hover:bg-emerald-950/40"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
+                            {medication.nomCommercial}
+                          </span>
+                          {medication.dosage && medication.dosage !== 'Standard' && (
+                            <span className="shrink-0 font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+                              {medication.dosage}
+                            </span>
+                          )}
+                        </div>
+                        <p className="truncate text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {medication.dci}
+                        </p>
+                      </div>
+
+                      <span
+                        className="shrink-0 rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap shadow-xs"
+                        style={{
+                          backgroundColor: zone?.couleur ?? '#047857',
+                          color: zone?.couleurTexte ?? '#FFFFFF',
+                        }}
+                      >
+                        {badgeText}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Compact 1-Line Guidance Banner ("Depuis le comptoir") */}
+      {activeGuidance && (
         <div
           role="status"
           data-testid="map3d-highlight-banner"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-2 border-[#047857] bg-emerald-50 px-4 py-2.5 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-50"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#047857] bg-emerald-50 px-3.5 py-2 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-50"
         >
-          <div className="flex min-w-0 flex-1 items-start gap-2.5">
-            <Crosshair
-              className="mt-0.5 h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-300"
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Navigation
+              className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-300"
               aria-hidden="true"
             />
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                Guidage 3D actif
-              </p>
-              <p className="break-words text-sm font-extrabold leading-snug">
-                {highlightedMedication.nomCommercial}{' '}
-                <span className="font-mono font-semibold">
-                  → {resolvedHighlight.label}
-                </span>
-              </p>
-            </div>
+            <p className="min-w-0 truncate text-xs font-extrabold sm:text-sm">
+              <span>{activeGuidance.displayName}</span>
+              <span className="mx-1.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true">
+                →
+              </span>
+              <span className="font-mono font-semibold text-emerald-900 dark:text-emerald-200">
+                {activeGuidance.route.routeText}
+              </span>
+            </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              onClearHighlight();
-            }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-950 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-100"
-          >
-            <X className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Arrêter le guidage</span>
-          </button>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeGuidance.kind === 'medication' ? (
+              <button
+                type="button"
+                onClick={() => onSelectMedication(activeGuidance.medication)}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#047857] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="whitespace-nowrap">Voir conseil</span>
+              </button>
+            ) : (
+              onAddFallbackMedication && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAddFallbackMedication(
+                      activeGuidance.fallback.query,
+                      activeGuidance.fallback.zoneId
+                    )
+                  }
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#047857] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="whitespace-nowrap">Ajouter</span>
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={handleClear3DSearchAndFocus}
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-emerald-300 bg-white px-2.5 text-xs font-bold text-emerald-950 transition-colors hover:bg-emerald-100 active:scale-[0.98] dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-100 dark:hover:bg-slate-800"
+            >
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="whitespace-nowrap">Chercher suivant</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleClearAllGuidance}
+              aria-label="Arrêter le guidage"
+              title="Arrêter le guidage"
+              className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -1603,7 +1997,7 @@ export function Pharmacy3DMap({
                 ) : (
                   <div className="space-y-1.5">
                     {compartmentMeds.map((med) => {
-                      const isTarget = highlightedMedication?.id === med.id;
+                      const isTarget = activeHighlightedMedication?.id === med.id;
                       return (
                         <button
                           key={med.id}
