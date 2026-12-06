@@ -154,6 +154,17 @@ function computeCompartmentFocusView(
     };
   }
 
+  if (unit.type === 'tableaux_cabinet' || unit.type === 'fridge') {
+    return {
+      position: {
+        x: tx + Math.max(2.35, dist),
+        y: Math.max(0.75, ty + 0.14),
+        z: tz + 0.35 * distanceScale,
+      },
+      target: { x: tx, y: ty, z: tz },
+    };
+  }
+
   if (unit.type === 'counter') {
     return {
       position: {
@@ -376,6 +387,7 @@ export function Pharmacy3DMap({
     requestRender: () => void;
     transition: CameraTransitionState | null;
     focusedUnitIds: Set<string> | null;
+    fadeLeftWall: boolean;
     selectedKey: string | null;
     pulsingKey: string | null;
     syncVisualStates: (elapsedSec?: number) => void;
@@ -407,6 +419,19 @@ export function Pharmacy3DMap({
       selectedCompartment?.unitId ?? (isolatedAisle ? null : activeGuidance?.unitId ?? null);
     return getFocusedUnitIds(layout, isolatedAisle, focusedUnit);
   }, [isolationEnabled, activePreset, layout, isolatedAisle, selectedCompartment, activeGuidance]);
+
+  // Automatically fade the left backroom wall + separation stub when inspecting Tableaux & Frigo
+  const shouldFadeLeftWall = useMemo(() => {
+    if (!isolationEnabled) return false;
+    return (
+      activePreset === 'tableaux-frigo' ||
+      isolatedAisle === 'tableaux-frigo' ||
+      selectedCompartment?.unitId === 'tableaux' ||
+      selectedCompartment?.unitId === 'frigo' ||
+      activeGuidance?.unitId === 'tableaux' ||
+      activeGuidance?.unitId === 'frigo'
+    );
+  }, [isolationEnabled, activePreset, isolatedAisle, selectedCompartment, activeGuidance]);
 
   const pendingCameraViewRef = useRef<{
     position: Vector3Tuple;
@@ -685,8 +710,8 @@ export function Pharmacy3DMap({
     keyLight.shadow.mapSize.height = 2048;
     keyLight.shadow.radius = 3;
     keyLight.shadow.camera.near = 1;
-    keyLight.shadow.camera.far = 34;
-    const shadowBound = 9.2;
+    keyLight.shadow.camera.far = 36;
+    const shadowBound = 10.0;
     keyLight.shadow.camera.left = -shadowBound;
     keyLight.shadow.camera.right = shadowBound;
     keyLight.shadow.camera.top = shadowBound;
@@ -757,11 +782,45 @@ export function Pharmacy3DMap({
       const engine = engineRef.current;
       if (!engine?.built) return;
 
-      const { unitsById: builtUnits } = engine.built;
+      const {
+        unitsById: builtUnits,
+        leftWallMaterials,
+        leftWallEdgeMaterials,
+      } = engine.built;
       const focusedSet = engine.focusedUnitIds;
+      const fadeLeftWall = engine.fadeLeftWall;
       const selectedKey = engine.selectedKey;
       const pulsingKey = engine.pulsingKey;
       const pulseWave = 0.5 + 0.5 * Math.sin(elapsedSec * 5.2);
+
+      // Smoothly turn the stepped left backroom wall + separation stub semi-transparent
+      // when inspecting Tableaux & Frigo so every shelf and clayette is unobstructed
+      for (const mat of leftWallMaterials) {
+        const m = mat as THREE.MeshStandardMaterial;
+        if (m.userData.origTransparent === undefined) {
+          m.userData.origTransparent = m.transparent;
+          m.userData.origOpacity = m.opacity;
+          m.userData.origDepthWrite = m.depthWrite;
+        }
+        const origOpacity =
+          typeof m.userData.origOpacity === 'number' ? m.userData.origOpacity : 1.0;
+        const nextTransparent = fadeLeftWall ? true : Boolean(m.userData.origTransparent);
+        const changed = m.transparent !== nextTransparent;
+        m.transparent = nextTransparent;
+        m.opacity = fadeLeftWall ? 0.16 : origOpacity;
+        m.depthWrite = fadeLeftWall ? false : Boolean(m.userData.origDepthWrite);
+        if (changed) {
+          m.needsUpdate = true;
+        }
+      }
+      for (const edgeMat of leftWallEdgeMaterials) {
+        if (edgeMat.userData.origOpacity === undefined) {
+          edgeMat.userData.origOpacity = edgeMat.opacity;
+        }
+        const origEdgeOpacity =
+          typeof edgeMat.userData.origOpacity === 'number' ? edgeMat.userData.origOpacity : 0.58;
+        edgeMat.opacity = fadeLeftWall ? 0.12 : origEdgeOpacity;
+      }
 
       for (const builtUnit of builtUnits.values()) {
         const isFaded = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
@@ -958,6 +1017,7 @@ export function Pharmacy3DMap({
       requestRender,
       transition: null,
       focusedUnitIds: null,
+      fadeLeftWall: false,
       selectedKey: null,
       pulsingKey: null,
       syncVisualStates,
@@ -1241,6 +1301,7 @@ export function Pharmacy3DMap({
     if (!engine) return;
 
     engine.focusedUnitIds = focusedUnitIds;
+    engine.fadeLeftWall = shouldFadeLeftWall;
     engine.selectedKey = selectedCompartment
       ? makeCompartmentKey(
           selectedCompartment.unitId,
@@ -1259,7 +1320,7 @@ export function Pharmacy3DMap({
 
     engine.syncVisualStates(performance.now() / 1000);
     engine.requestRender();
-  }, [focusedUnitIds, selectedCompartment, activeGuidance]);
+  }, [focusedUnitIds, shouldFadeLeftWall, selectedCompartment, activeGuidance]);
 
   // Build / dispose animated glowing floor guidance path & floating 3D compartment label
   useEffect(() => {
@@ -1847,7 +1908,9 @@ export function Pharmacy3DMap({
                           makeCompartmentKey(selectedUnit.id, 'shelf', idx)
                         ] ?? 0;
                       const shortShelfLabel =
-                        isGlassDisplayUnit(selectedUnit.type) && idx === 1
+                        selectedUnit.type === 'fridge'
+                          ? `Cl.${idx}`
+                          : isGlassDisplayUnit(selectedUnit.type) && idx === 1
                           ? 'Niv.1 Bas'
                           : `Ét.${idx}`;
                       return (

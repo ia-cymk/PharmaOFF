@@ -9,7 +9,9 @@ export type Furniture3DType =
   | 'counter'
   | 'back_block'
   | 'parapharmacy'
-  | 'aisle_cabinet';
+  | 'aisle_cabinet'
+  | 'tableaux_cabinet'
+  | 'fridge';
 
 export type AisleId =
   | 'comptoir'
@@ -17,7 +19,8 @@ export type AisleId =
   | 'parapharmacie'
   | 'allee-1'
   | 'allee-2'
-  | 'allee-3';
+  | 'allee-3'
+  | 'tableaux-frigo';
 
 export type CompartmentType = 'unit' | 'shelf' | 'drawer';
 
@@ -28,6 +31,7 @@ export type CameraPresetId =
   | 'allee-1'
   | 'allee-2'
   | 'allee-3'
+  | 'tableaux-frigo'
   | 'top';
 
 export interface Vector3Tuple {
@@ -61,9 +65,11 @@ export interface Furniture3DUnit {
 }
 
 export interface Pharmacy3DLayoutConfig {
-  version: 1 | 2 | 3;
+  version: 1 | 2 | 3 | 4;
   parapharmacieDrawers: 4 | 5;
   placardsShelves: 6 | 7;
+  tableauxShelves: 4 | 5;
+  frigoShelves: 3 | 4 | 5;
   units: Furniture3DUnit[];
 }
 
@@ -103,8 +109,8 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
     id: 'global',
     label: 'Vue globale',
     shortLabel: 'Globale',
-    position: { x: 6.8, y: 8.9, z: 10.6 },
-    target: { x: -0.6, y: 0.9, z: 0.0 },
+    position: { x: 6.9, y: 9.2, z: 10.9 },
+    target: { x: -1.0, y: 0.9, z: -0.1 },
     isolateAisle: null,
   },
   {
@@ -148,11 +154,19 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
     isolateAisle: 'allee-3',
   },
   {
+    id: 'tableaux-frigo',
+    label: 'Tableaux & Frigo',
+    shortLabel: 'Tableaux/Frigo',
+    position: { x: -1.65, y: 2.15, z: -2.05 },
+    target: { x: -6.1, y: 1.12, z: -3.18 },
+    isolateAisle: 'tableaux-frigo',
+  },
+  {
     id: 'top',
     label: 'Vue de dessus',
     shortLabel: 'Dessus',
-    position: { x: -0.6, y: 19.2, z: 2.2 },
-    target: { x: -0.6, y: 0.0, z: 0.1 },
+    position: { x: -1.1, y: 19.6, z: 2.1 },
+    target: { x: -1.1, y: 0.0, z: 0.0 },
     isolateAisle: null,
   },
 ];
@@ -218,12 +232,34 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
     depth: 0.64,
     accentColor: '#047857',
   },
+  {
+    id: 'marker-tableaux',
+    text: 'TABLEAUX',
+    subtext: 'Zone réglementée',
+    position: { x: -5.12, y: 0.016, z: -2.15 },
+    rotationY: Math.PI / 2,
+    width: 1.55,
+    depth: 0.52,
+    accentColor: '#DC2626',
+  },
+  {
+    id: 'marker-frigo',
+    text: 'FRIGO 2–8 °C',
+    subtext: 'Chaîne du froid',
+    position: { x: -5.12, y: 0.016, z: -4.18 },
+    rotationY: Math.PI / 2,
+    width: 1.55,
+    depth: 0.52,
+    accentColor: '#0284C7',
+  },
 ];
 
 export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
-  version: 3,
+  version: 4,
   parapharmacieDrawers: 5,
   placardsShelves: 7,
+  tableauxShelves: 5,
+  frigoShelves: 4,
   units: [
     // A. Zone Comptoir (avant) : 4 caissons visuels, seul le 3e module vert contient 4 tiroirs empilés
     {
@@ -251,7 +287,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       aisle: 'arriere',
       zoneId: 'collyres',
       sortingRule:
-        'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) Collyres/ORL + 2 tiroirs bas verts chaîne du froid',
+        'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) Collyres/ORL + 2 tiroirs bas verts accès rapide',
       position: { x: -2.15, y: 0, z: 1.4 },
       rotationY: 0,
       dimensions: { width: 2.25, height: 2.28, depth: 0.62 },
@@ -368,14 +404,50 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       shelvesCount: 7,
       drawersCount: 0,
     },
+
+    // E. Couloir Gauche (derrière Placard 1-Gauche) : Armoire Tableaux (devant) puis Frigo (derrière)
+    {
+      id: 'tableaux',
+      name: 'Armoire Tableaux',
+      shortLabel: 'Tableaux',
+      type: 'tableaux_cabinet',
+      aisle: 'tableaux-frigo',
+      zoneId: 'tableaux',
+      visualColor: '#DC2626',
+      sortingRule:
+        'Zone réglementée sous clé : Tableaux & ordonnances sécurisées (A-Z + registre obligatoire)',
+      position: { x: -6.15, y: 0, z: -2.15 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 1.65, height: 2.24, depth: 0.64 },
+      shelvesCount: 5,
+      drawersCount: 0,
+    },
+    {
+      id: 'frigo',
+      name: 'Frigo (2–8 °C)',
+      shortLabel: 'Frigo',
+      type: 'fridge',
+      aisle: 'tableaux-frigo',
+      zoneId: 'frigo',
+      visualColor: '#0284C7',
+      sortingRule:
+        'Chaîne du froid 2–8 °C : Clayette 1 Insulines · Clayette 2 Vaccins · Clayette 3 Collyres · Clayette 4 Probiotiques',
+      position: { x: -6.13, y: 0, z: -4.18 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 1.7, height: 2.18, depth: 0.68 },
+      shelvesCount: 4,
+      drawersCount: 0,
+    },
   ],
 };
 
 export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
   return {
-    version: 3,
+    version: 4,
     parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
     placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
+    tableauxShelves: DEFAULT_PHARMACY_3D_LAYOUT.tableauxShelves,
+    frigoShelves: DEFAULT_PHARMACY_3D_LAYOUT.frigoShelves,
     units: DEFAULT_PHARMACY_3D_LAYOUT.units.map((u) => ({
       ...u,
       position: { ...u.position },
@@ -385,14 +457,16 @@ export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
 }
 
 /**
- * Applies structural parameters (parapharmacie drawers 4|5, placards shelves 6|7)
- * cleanly across the matching units in a layout config.
+ * Applies structural parameters (parapharmacie drawers 4|5, placards shelves 6|7,
+ * tableaux shelves 4|5, frigo clayettes 3|4|5) cleanly across the matching units in a layout config.
  */
 export function applyLayoutStructureParams(
   layout: Pharmacy3DLayoutConfig,
   params: {
     parapharmacieDrawers?: 4 | 5;
     placardsShelves?: 6 | 7;
+    tableauxShelves?: 4 | 5;
+    frigoShelves?: 3 | 4 | 5;
   }
 ): Pharmacy3DLayoutConfig {
   const nextParaDrawers: 4 | 5 =
@@ -403,18 +477,34 @@ export function applyLayoutStructureParams(
     params.placardsShelves === 6 || params.placardsShelves === 7
       ? params.placardsShelves
       : layout.placardsShelves;
+  const nextTableauxShelves: 4 | 5 =
+    params.tableauxShelves === 4 || params.tableauxShelves === 5
+      ? params.tableauxShelves
+      : layout.tableauxShelves ?? 5;
+  const nextFrigoShelves: 3 | 4 | 5 =
+    params.frigoShelves === 3 || params.frigoShelves === 4 || params.frigoShelves === 5
+      ? params.frigoShelves
+      : layout.frigoShelves ?? 4;
 
   return {
     ...layout,
-    version: 3,
+    version: 4,
     parapharmacieDrawers: nextParaDrawers,
     placardsShelves: nextPlacardShelves,
+    tableauxShelves: nextTableauxShelves,
+    frigoShelves: nextFrigoShelves,
     units: layout.units.map((u) => {
       if (u.type === 'parapharmacy') {
         return { ...u, drawersCount: nextParaDrawers };
       }
       if (u.type === 'aisle_cabinet') {
         return { ...u, shelvesCount: nextPlacardShelves };
+      }
+      if (u.type === 'tableaux_cabinet') {
+        return { ...u, shelvesCount: nextTableauxShelves };
+      }
+      if (u.type === 'fridge') {
+        return { ...u, shelvesCount: nextFrigoShelves };
       }
       return u;
     }),
@@ -427,6 +517,9 @@ const LEGACY_V1_RULES_BY_ID: Record<string, string> = {
   'arriere-droite': '4 étagères Pommades & gels topiques + 2 tiroirs bas crèmes/gels buccaux A-Z',
   parapharmacie: '4 longues étagères dermocosmétique & solaires + 5 tiroirs de réserve en bas',
 };
+
+const LEGACY_PRE_V4_ARRIERE_GAUCHE_RULE =
+  'Niveau 1 (Plateau bas) + 5 étagères verre (2 à 6) Collyres/ORL + 2 tiroirs bas verts chaîne du froid';
 
 /**
  * Sanitizes a raw persisted/imported 3D layout object, merging cleanly with
@@ -445,10 +538,15 @@ export function sanitizePharmacy3DLayout(
   const rawVersion = typeof obj.version === 'number' ? obj.version : 1;
   const isLegacyV1 = rawVersion < 2;
   const isLegacyBeforeV3 = rawVersion < 3;
+  const isLegacyBeforeV4 = rawVersion < 4;
   const parapharmacieDrawers: 4 | 5 =
     obj.parapharmacieDrawers === 4 ? 4 : 5;
   const placardsShelves: 6 | 7 =
     obj.placardsShelves === 6 ? 6 : 7;
+  const tableauxShelves: 4 | 5 =
+    obj.tableauxShelves === 4 ? 4 : 5;
+  const frigoShelves: 3 | 4 | 5 =
+    obj.frigoShelves === 3 || obj.frigoShelves === 5 ? obj.frigoShelves : 4;
 
   const incomingUnits = Array.isArray(obj.units) ? obj.units : [];
   const incomingById = new Map<string, Record<string, unknown>>();
@@ -505,12 +603,15 @@ export function sanitizePharmacy3DLayout(
         : baseUnit.sortingRule;
 
     const sortingRule =
-      isLegacyV1 && LEGACY_V1_RULES_BY_ID[baseUnit.id] === rawRule
+      (isLegacyV1 && LEGACY_V1_RULES_BY_ID[baseUnit.id] === rawRule) ||
+      (isLegacyBeforeV4 &&
+        baseUnit.id === 'arriere-gauche' &&
+        rawRule === LEGACY_PRE_V4_ARRIERE_GAUCHE_RULE)
         ? baseUnit.sortingRule
         : rawRule;
 
-    // Keep the green style on Placard 2-Droite (Face Droite) when linked to Sirops,
-    // or respect user-reassigned zone color if changed away from Sirops
+    // Keep distinctive colors on Placard 2-Droite (Face Droite), Armoire Tableaux & Frigo
+    // when linked to their default zones, or respect user-reassigned zone color
     const visualColor =
       typeof inc?.visualColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(inc.visualColor)
         ? inc.visualColor
@@ -518,9 +619,15 @@ export function sanitizePharmacy3DLayout(
         ? baseUnit.visualColor
         : undefined;
 
-    // Always enforce architectural shelf/drawer counts for non-customizable units
+    // Always enforce architectural shelf/drawer counts for configurable & fixed units
     const shelvesCount =
-      baseUnit.type === 'aisle_cabinet' ? placardsShelves : baseUnit.shelvesCount;
+      baseUnit.type === 'aisle_cabinet'
+        ? placardsShelves
+        : baseUnit.type === 'tableaux_cabinet'
+        ? tableauxShelves
+        : baseUnit.type === 'fridge'
+        ? frigoShelves
+        : baseUnit.shelvesCount;
     const drawersCount =
       baseUnit.type === 'parapharmacy' ? parapharmacieDrawers : baseUnit.drawersCount;
 
@@ -537,9 +644,11 @@ export function sanitizePharmacy3DLayout(
   });
 
   return {
-    version: 3,
+    version: 4,
     parapharmacieDrawers,
     placardsShelves,
+    tableauxShelves,
+    frigoShelves,
     units,
   };
 }
@@ -558,6 +667,9 @@ export function formatCompartmentName(
   }
   if (type === 'drawer') {
     return `Tiroir ${index}`;
+  }
+  if (unit.type === 'fridge') {
+    return `Clayette ${index}`;
   }
   if (isGlassDisplayUnit(unit.type) && index === 1) {
     return 'Niveau 1 (Plateau bas)';
@@ -592,6 +704,8 @@ export function getCameraPresetForUnit(unit: Furniture3DUnit): CameraPresetId {
       return 'allee-2';
     case 'allee-3':
       return 'allee-3';
+    case 'tableaux-frigo':
+      return 'tableaux-frigo';
   }
 }
 
@@ -713,6 +827,21 @@ export function getCameraViewForUnit(unit: Furniture3DUnit): {
     };
   }
 
+  if (unit.type === 'tableaux_cabinet' || unit.type === 'fridge') {
+    return {
+      position: {
+        x: -2.45,
+        y: 1.95,
+        z: unit.position.z + 0.55,
+      },
+      target: {
+        x: unit.position.x + fx * 0.2,
+        y: 1.12,
+        z: unit.position.z,
+      },
+    };
+  }
+
   if (unit.type === 'counter') {
     // Frame the 3rd apple-green module (4 stacked drawers) front & center
     const greenBayX = unit.position.x + getCounterActiveModuleCenterX(unit.dimensions.width);
@@ -773,16 +902,22 @@ export function resolveMedication3DLocation(
     };
   };
 
-  // 1. Direct explicit 3D assignment (with automatic fallback for legacy placard-3 IDs)
-  const resolvedExplicitId =
-    med.furniture3dId === 'placard-3'
-      ? 'placard-2-droite-face-droite'
-      : med.furniture3dId;
+  // 1. Direct explicit 3D assignment (with automatic fallback for legacy placard-3 and pre-v4 frigo IDs)
+  const isLegacyFrigoInBackLeft =
+    med.furniture3dId === 'arriere-gauche' &&
+    (med.frigo || med.zoneId === 'frigo') &&
+    unitsById.has('frigo');
+  const resolvedExplicitId = isLegacyFrigoInBackLeft
+    ? 'frigo'
+    : med.furniture3dId === 'placard-3'
+    ? 'placard-2-droite-face-droite'
+    : med.furniture3dId;
   if (resolvedExplicitId && unitsById.has(resolvedExplicitId)) {
     const unit = unitsById.get(resolvedExplicitId)!;
-    const compType: CompartmentType =
-      med.compartmentType ??
-      (unit.type === 'counter' ? 'unit' : unit.shelvesCount > 0 ? 'shelf' : 'drawer');
+    const compType: CompartmentType = isLegacyFrigoInBackLeft
+      ? 'shelf'
+      : med.compartmentType ??
+        (unit.type === 'counter' ? 'unit' : unit.shelvesCount > 0 ? 'shelf' : 'drawer');
     return clampCompartment(unit, compType, med.compartmentIndex ?? 1);
   }
 
@@ -819,6 +954,21 @@ export function resolveMedication3DLocation(
     const rightFace = unitsById.get('placard-2-droite-face-droite');
     if (rightFace) {
       return clampCompartment(rightFace, 'shelf', explicitNum);
+    }
+  }
+
+  // Match explicit Frigo / Clayette or Armoire Tableaux text references directly
+  if (normLoc.includes('frigo') || normLoc.includes('clayette')) {
+    const frigoUnit = unitsById.get('frigo') ?? layout.units.find((u) => u.type === 'fridge');
+    if (frigoUnit) {
+      return clampCompartment(frigoUnit, 'shelf', explicitNum);
+    }
+  }
+  if (normLoc.includes('tableaux') || normLoc.includes('armoire tableau')) {
+    const tableauxUnit =
+      unitsById.get('tableaux') ?? layout.units.find((u) => u.type === 'tableaux_cabinet');
+    if (tableauxUnit) {
+      return clampCompartment(tableauxUnit, 'shelf', explicitNum);
     }
   }
 
@@ -872,8 +1022,12 @@ export function resolveMedication3DLocation(
     return clampCompartment(chosenUnit, compType, explicitNum);
   }
 
-  // 4. Special fallback for frigo medications if no unit has zoneId === 'frigo'
+  // 4. Special fallback for frigo medications
   if (med.frigo || med.zoneId === 'frigo') {
+    const frigoUnit = unitsById.get('frigo') ?? layout.units.find((u) => u.type === 'fridge');
+    if (frigoUnit) {
+      return clampCompartment(frigoUnit, 'shelf', explicitNum);
+    }
     const backLeft = unitsById.get('arriere-gauche');
     if (backLeft) {
       return clampCompartment(backLeft, 'drawer', explicitNum);
@@ -893,6 +1047,8 @@ export function getUnitZoneColor(
   if (unit.visualColor) return unit.visualColor;
   const linked = zonesById[unit.zoneId];
   if (linked?.couleur) return linked.couleur;
+  if (unit.type === 'tableaux_cabinet') return '#DC2626';
+  if (unit.type === 'fridge') return '#0284C7';
   if (unit.type === 'parapharmacy') return '#BE185D';
   if (unit.type === 'counter') return '#65A30D';
   return '#334155';
@@ -912,6 +1068,8 @@ export function formatAisleLabel(aisle: AisleId): string {
       return 'Allée 2';
     case 'allee-3':
       return 'Allée 3';
+    case 'tableaux-frigo':
+      return 'Couloir Tableaux & Frigo';
   }
 }
 
@@ -925,6 +1083,9 @@ export function formatCompactCompartment(
   }
   if (type === 'drawer') {
     return `Tir. ${index}`;
+  }
+  if (unit.type === 'fridge') {
+    return `Clay. ${index}`;
   }
   if (isGlassDisplayUnit(unit.type) && index === 1) {
     return 'Niv. 1';
@@ -947,6 +1108,9 @@ export function formatCompact3DLocationBadge(
   }
   if (unit.aisle === 'parapharmacie') {
     return `Parapharma · ${compShort}`;
+  }
+  if (unit.aisle === 'tableaux-frigo') {
+    return `${unit.shortLabel} · ${compShort}`;
   }
   if (unit.aisle === 'arriere') {
     return `Arrière · ${unit.shortLabel} · ${compShort}`;
@@ -1031,6 +1195,25 @@ export function buildGuidanceRouteInfo(
     };
   }
 
+  if (unit.aisle === 'tableaux-frigo') {
+    const steps = ['Entrée arrière', 'Couloir Tableaux & Frigo', unit.name, compName];
+    const corridorX = -5.12;
+    const clampedZ = Math.max(-4.85, Math.min(-1.55, targetZ));
+    return {
+      steps,
+      routeText: steps.join(' › '),
+      compactBadge,
+      waypoints: [
+        { x: counterStartX, y: pathY, z: 3.05 },
+        { x: 0.0, y: pathY, z: 2.35 },
+        { x: 0.0, y: pathY, z: 0.08 },
+        { x: corridorX, y: pathY, z: 0.08 },
+        { x: corridorX, y: pathY, z: clampedZ },
+        { x: unit.position.x + fx * 0.62, y: pathY, z: clampedZ },
+      ],
+    };
+  }
+
   // Aisle cabinets: route from Comptoir -> Entrée arrière (x=0, z=1.4) -> rear corridor (z=0.22) -> target aisle
   const aisleLabel = formatAisleLabel(unit.aisle);
   const steps = ['Entrée arrière', aisleLabel, unit.name, compName];
@@ -1102,15 +1285,38 @@ export function inferFallback3DLocation(
   const unitsById = new Map(layout.units.map((u) => [u.id, u]));
 
   if (zoneId === 'frigo') {
-    const unit = unitsById.get('arriere-gauche') ?? layout.units[0];
+    const unit =
+      unitsById.get('frigo') ??
+      layout.units.find((u) => u.type === 'fridge') ??
+      unitsById.get('arriere-gauche') ??
+      layout.units[0];
     return {
       query: cleanQuery,
       zoneId,
       unitId: unit.id,
-      compartmentType: unit.drawersCount > 0 ? 'drawer' : 'shelf',
+      compartmentType: unit.shelvesCount > 0 ? 'shelf' : 'drawer',
       compartmentIndex: 1,
       letterHint,
-      reason: 'Règle chaîne du froid · Tiroirs bas',
+      reason: 'Chaîne du froid (2–8 °C) · Clayettes Frigo',
+    };
+  }
+
+  if (zoneId === 'tableaux') {
+    const unit =
+      unitsById.get('tableaux') ??
+      layout.units.find((u) => u.type === 'tableaux_cabinet') ??
+      layout.units[0];
+    const shelfIdx = mapLetterRangeToShelf(letterHint, 'A', 'Z', unit.shelvesCount || 5);
+    return {
+      query: cleanQuery,
+      zoneId,
+      unitId: unit.id,
+      compartmentType: 'shelf',
+      compartmentIndex: shelfIdx,
+      letterHint,
+      reason: letterHint
+        ? `Armoire Tableaux (registre) · Lettre ${letterHint}`
+        : 'Armoire Tableaux · Zone réglementée',
     };
   }
 

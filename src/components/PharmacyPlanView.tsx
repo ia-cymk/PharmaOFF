@@ -6,6 +6,7 @@ import {
   Edit3,
   LayoutGrid,
   Layers,
+  Lock,
   MapPin,
   Plus,
   Snowflake,
@@ -350,6 +351,9 @@ export function PharmacyPlanView({
                     {zone.typeMeuble === 'Frigo' && (
                       <Snowflake className="h-4 w-4 text-white" aria-hidden="true" />
                     )}
+                    {zone.id === 'tableaux' && (
+                      <Lock className="h-4 w-4 text-white" aria-hidden="true" />
+                    )}
                     <span className="rounded-md bg-black/25 px-2 py-0.5 font-mono text-xs font-bold tabular-nums">
                       {zoneMeds.length}
                     </span>
@@ -387,6 +391,8 @@ export function PharmacyPlanView({
                             ? 'border-slate-200 bg-slate-100/80 text-slate-800 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-200'
                             : zone.typeMeuble === 'Frigo'
                             ? 'border-sky-200/70 bg-sky-50/60 text-sky-950 dark:border-sky-900/50 dark:bg-sky-950/30 dark:text-sky-100'
+                            : zone.id === 'tableaux'
+                            ? 'border-rose-200/70 bg-rose-50/55 text-rose-950 dark:border-rose-900/50 dark:bg-rose-950/30 dark:text-rose-100'
                             : 'border-slate-200/80 bg-slate-50/70 text-slate-800 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-200'
                         }`}
                       >

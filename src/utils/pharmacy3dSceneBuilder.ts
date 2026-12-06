@@ -46,6 +46,8 @@ export interface BuiltPharmacyScene {
   unitsById: Map<string, BuiltFurnitureUnit>;
   compartmentsByKey: Map<string, BuiltCompartment>;
   interactables: THREE.Mesh[];
+  leftWallMaterials: THREE.Material[];
+  leftWallEdgeMaterials: THREE.LineBasicMaterial[];
   dispose: () => void;
 }
 
@@ -321,6 +323,196 @@ function createPharmacyCrossTexture(maxAnisotropy: number): THREE.CanvasTexture 
   return tex;
 }
 
+function createTableauxHeaderTexture(
+  title: string,
+  subtitle: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  grad.addColorStop(0, '#DC2626');
+  grad.addColorStop(1, '#991B1B');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle top highlight & bottom bordeaux trim
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.fillRect(0, 0, canvas.width, 8);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillRect(0, canvas.height - 8, canvas.width, 8);
+
+  // Left circular padlock badge
+  const cx = 76;
+  const cy = 72;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 42, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+
+  // Padlock shackle
+  ctx.beginPath();
+  ctx.strokeStyle = '#B91C1C';
+  ctx.lineWidth = 7;
+  ctx.arc(cx, cy - 8, 13, Math.PI, 0, false);
+  ctx.stroke();
+
+  // Padlock body
+  ctx.fillStyle = '#DC2626';
+  ctx.beginPath();
+  ctx.roundRect(cx - 20, cy - 6, 40, 30, 6);
+  ctx.fill();
+
+  // Keyhole
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(cx, cy + 6, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(cx - 2, cy + 8, 4, 9);
+
+  // Title & subtitle
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, canvas.width / 2 + 28, 52, canvas.width - 170);
+
+  ctx.fillStyle = 'rgba(254, 226, 226, 0.94)';
+  ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(subtitle || 'Zone réglementée · Registre', canvas.width / 2 + 28, 102, canvas.width - 170);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createPadlockBadgeTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  ctx.beginPath();
+  ctx.roundRect(14, 14, 228, 228, 44);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = '#DC2626';
+  ctx.stroke();
+
+  // Padlock shackle
+  ctx.beginPath();
+  ctx.strokeStyle = '#B91C1C';
+  ctx.lineWidth = 16;
+  ctx.arc(128, 92, 32, Math.PI, 0, false);
+  ctx.stroke();
+
+  // Padlock body
+  ctx.fillStyle = '#DC2626';
+  ctx.beginPath();
+  ctx.roundRect(74, 96, 108, 84, 16);
+  ctx.fill();
+
+  // Keyhole
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(128, 130, 12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(122, 134, 12, 24);
+
+  // Label
+  ctx.fillStyle = '#991B1B';
+  ctx.font = '800 32px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('TABLEAUX', 128, 212);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
+function createFridgeHeaderTexture(
+  title: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 768;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  grad.addColorStop(0, '#0284C7');
+  grad.addColorStop(0.65, '#0EA5E9');
+  grad.addColorStop(1, '#0369A1');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Top ice-blue sheen
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.32)';
+  ctx.fillRect(0, 0, canvas.width, 8);
+
+  // Snowflake emblem on left
+  const sx = 72;
+  const sy = 72;
+  ctx.save();
+  ctx.translate(sx, sy);
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, -34);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(-9, -28);
+    ctx.moveTo(0, -20);
+    ctx.lineTo(9, -28);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Digital temperature display box on right (+4.2 °C)
+  ctx.beginPath();
+  ctx.roundRect(canvas.width - 178, 30, 152, 84, 14);
+  ctx.fillStyle = '#0B192C';
+  ctx.fill();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#7DD3FC';
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#38BDF8';
+  ctx.font = '800 36px "IBM Plex Mono", monospace';
+  ctx.fillText('4.2°C', canvas.width - 102, 64);
+  ctx.fillStyle = '#BAE6FD';
+  ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('2 – 8 °C', canvas.width - 102, 98);
+
+  // Center title & subtitle
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, canvas.width / 2 - 22, 54, canvas.width - 320);
+
+  ctx.fillStyle = '#E0F2FE';
+  ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('Chaîne du froid · Médical', canvas.width / 2 - 22, 102, canvas.width - 320);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = maxAnisotropy;
+  return tex;
+}
+
 function addArchitecturalEdges(
   mesh: THREE.Mesh,
   color: number,
@@ -386,9 +578,9 @@ export function buildPharmacy3DScene(params: {
   // ---------------------------------------------------------------------------
   // 1. Architectural Presentation Base, Floor & Low Perimeter Walls
   // ---------------------------------------------------------------------------
-  const floorWidth = 13.4;
+  const floorWidth = 14.4;
   const floorDepth = 12.6;
-  const floorCenterX = -0.6;
+  const floorCenterX = -1.1;
   const floorCenterZ = -0.15;
 
   // Presentation plinth slab underneath floor (architectural diorama edge)
@@ -422,13 +614,15 @@ export function buildPharmacy3DScene(params: {
   floorMesh.receiveShadow = enableShadows;
   root.add(floorMesh);
 
-  // Tinted architectural floor zones (Comptoir, Parapharmacie, Entrée arrière, Allées 1-2)
+  // Tinted architectural floor zones (Comptoir, Parapharmacie, Entrée arrière, Allées 1-2, Tableaux & Frigo)
   const floorZones: Array<{ x: number; z: number; w: number; d: number; color: string }> = [
     { x: 0.0, z: 4.15, w: 5.55, d: 2.55, color: '#65A30D' }, // Comptoir
     { x: -4.75, z: 3.1, w: 2.15, d: 4.55, color: '#BE185D' }, // Parapharmacie
     { x: 0.0, z: 1.4, w: 1.65, d: 2.2, color: '#0F766E' }, // Entrée arrière
     { x: -3.0, z: -2.95, w: 2.15, d: 4.55, color: '#1D4ED8' }, // Allée 1
     { x: 0.0, z: -2.95, w: 2.15, d: 4.55, color: '#047857' }, // Allée 2
+    { x: -5.45, z: -2.15, w: 1.9, d: 1.85, color: '#DC2626' }, // Armoire Tableaux
+    { x: -5.45, z: -4.18, w: 1.9, d: 1.9, color: '#0284C7' }, // Frigo (2–8 °C)
   ];
 
   for (const zonePad of floorZones) {
@@ -484,21 +678,49 @@ export function buildPharmacy3DScene(params: {
     })
   );
 
-  const wallSpecs: Array<{ x: number; z: number; w: number; h: number; d: number }> = [
-    // Back wall behind the 3 aisles
-    { x: -0.6, z: -5.58, w: 11.4, h: 0.55, d: 0.18 },
-    // Left wall behind Parapharmacie & Allée 1
-    { x: -5.85, z: -0.1, w: 0.18, h: 0.55, d: 11.15 },
+  // Separate material pair for the stepped backroom left wall & stub so they can turn semi-transparent
+  // automatically when inspecting Tableaux & Frigo
+  const leftWallMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDark ? 0x263449 : 0xdfe7f0,
+      roughness: 0.84,
+      metalness: 0.04,
+    })
+  );
+  const leftWallCapMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: isDark ? 0x3b4d68 : 0x94a3b8,
+      roughness: 0.5,
+      metalness: 0.14,
+    })
+  );
+  const leftWallMaterials: THREE.Material[] = [leftWallMat, leftWallCapMat];
+  const leftWallEdgeMaterials: THREE.LineBasicMaterial[] = [];
+
+  const wallSpecs: Array<{
+    x: number;
+    z: number;
+    w: number;
+    h: number;
+    d: number;
+    isLeftBackroom?: boolean;
+  }> = [
+    // Back wall spanning behind Tableaux & Frigo + Allées 1, 2, 3
+    { x: -1.26, z: -5.58, w: 11.1, h: 0.55, d: 0.18 },
+    // Front left wall behind Parapharmacie
+    { x: -5.85, z: 3.025, w: 0.18, h: 0.55, d: 4.95 },
+    // Stepped backroom left wall behind Tableaux & Frigo (leaves a clean 1.34m corridor)
+    { x: -6.72, z: -2.52, w: 0.18, h: 0.55, d: 6.3, isLeftBackroom: true },
     // Right wall bounding Allée 3
     { x: 4.2, z: -1.8, w: 0.18, h: 0.55, d: 7.7 },
-    // Low separation stub between Parapharmacie space and backroom Allée 1
-    { x: -4.55, z: 0.55, w: 2.5, h: 0.42, d: 0.16 },
+    // Low separation stub connecting stepped left wall to Allée 1 front behind Parapharmacie
+    { x: -5.01, z: 0.55, w: 3.42, h: 0.42, d: 0.16, isLeftBackroom: true },
   ];
 
   const shellEdgeMaterials: THREE.LineBasicMaterial[] = [];
   for (const w of wallSpecs) {
     const geo = trackGeo(new THREE.BoxGeometry(w.w, w.h, w.d));
-    const mesh = new THREE.Mesh(geo, wallMat);
+    const mesh = new THREE.Mesh(geo, w.isLeftBackroom ? leftWallMat : wallMat);
     mesh.position.set(w.x, w.h / 2, w.z);
     mesh.receiveShadow = enableShadows;
     mesh.castShadow = enableShadows;
@@ -506,13 +728,13 @@ export function buildPharmacy3DScene(params: {
       mesh,
       isDark ? 0x64748b : 0x475569,
       0.58,
-      shellEdgeMaterials,
+      w.isLeftBackroom ? leftWallEdgeMaterials : shellEdgeMaterials,
       geometriesToDispose
     );
     root.add(mesh);
 
     const capGeo = trackGeo(new THREE.BoxGeometry(w.w + 0.04, 0.04, w.d + 0.04));
-    const cap = new THREE.Mesh(capGeo, wallCapMat);
+    const cap = new THREE.Mesh(capGeo, w.isLeftBackroom ? leftWallCapMat : wallCapMat);
     cap.position.set(w.x, w.h + 0.02, w.z);
     root.add(cap);
   }
@@ -539,7 +761,12 @@ export function buildPharmacy3DScene(params: {
   // Subtle architectural overhead lintel beam across the central passage
   const lintelGeo = trackGeo(new THREE.BoxGeometry(2.04, 0.16, 0.66));
   const lintelTex = trackTex(
-    createUnitHeaderTexture('ENTRÉE ARRIÈRE', 'Accès Allées 1 · 2 · 3', '#0F766E', maxAnisotropy)
+    createUnitHeaderTexture(
+      'ENTRÉE ARRIÈRE',
+      'Allées 1·2·3 · Tableaux & Frigo',
+      '#0F766E',
+      maxAnisotropy
+    )
   );
   const lintelSideMat = trackMat(
     new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.5 })
@@ -1131,6 +1358,647 @@ export function buildPharmacy3DScene(params: {
           });
         }
       }
+    } else if (unit.type === 'tableaux_cabinet') {
+      // -----------------------------------------------------------------------
+      // CASE E: Armoire Tableaux — Crimson/Bordeaux regulated cabinet with padlock
+      //         emblem, brushed-metal lock escutcheon & 4–5 clickable shelves
+      // -----------------------------------------------------------------------
+      const plinthH = 0.1;
+      const headerH = 0.24;
+      const sideThickness = 0.065;
+      const backThickness = 0.045;
+      const innerW = W - sideThickness * 2;
+      const innerD = D - backThickness;
+      const carcassH = H - plinthH - headerH;
+      const carcassCenterY = plinthH + carcassH / 2;
+
+      const crimsonTrimMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xb91c1c,
+          roughness: 0.36,
+          metalness: 0.14,
+        })
+      );
+      structuralMaterials.push(crimsonTrimMat);
+
+      const lockMetalMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          roughness: 0.2,
+          metalness: 0.9,
+        })
+      );
+      structuralMaterials.push(lockMetalMat);
+
+      const plinth = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.04, plinthH, D - 0.05)),
+        plinthMat
+      );
+      plinth.position.set(0, plinthH / 2, -0.015);
+      plinth.castShadow = enableShadows;
+      plinth.receiveShadow = enableShadows;
+      unitGroup.add(plinth);
+
+      // Subtle crimson safety floor plinth trim strip
+      const plinthRedTrim = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.02, 0.026, 0.02)),
+        crimsonTrimMat
+      );
+      plinthRedTrim.position.set(0, 0.025, D / 2 - 0.015);
+      unitGroup.add(plinthRedTrim);
+
+      // Outer carcass (sides + back)
+      const sideGeo = trackGeo(new THREE.BoxGeometry(sideThickness, carcassH, D));
+      const leftSide = new THREE.Mesh(sideGeo, bodyMat);
+      leftSide.position.set(-W / 2 + sideThickness / 2, carcassCenterY, 0);
+      leftSide.castShadow = enableShadows;
+      leftSide.receiveShadow = enableShadows;
+      addArchitecturalEdges(leftSide, edgeColorHex, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(leftSide);
+
+      const rightSide = new THREE.Mesh(sideGeo, bodyMat);
+      rightSide.position.set(W / 2 - sideThickness / 2, carcassCenterY, 0);
+      rightSide.castShadow = enableShadows;
+      rightSide.receiveShadow = enableShadows;
+      addArchitecturalEdges(rightSide, edgeColorHex, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(rightSide);
+
+      // Vertical crimson-bordeaux front frame accent strips along left and right stiles
+      const frontStileTrimGeo = trackGeo(new THREE.BoxGeometry(0.024, carcassH, 0.022));
+      const leftTrim = new THREE.Mesh(frontStileTrimGeo, crimsonTrimMat);
+      leftTrim.position.set(-W / 2 + sideThickness / 2, carcassCenterY, D / 2 + 0.008);
+      unitGroup.add(leftTrim);
+
+      const rightTrim = new THREE.Mesh(frontStileTrimGeo, crimsonTrimMat);
+      rightTrim.position.set(W / 2 - sideThickness / 2, carcassCenterY, D / 2 + 0.008);
+      unitGroup.add(rightTrim);
+
+      // 3D brushed-metal lock escutcheon + chrome cylinder keyhole on the right vertical frame
+      const lockPlate = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.048, 0.13, 0.018)),
+        lockMetalMat
+      );
+      lockPlate.position.set(W / 2 - sideThickness / 2, plinthH + carcassH * 0.54, D / 2 + 0.016);
+      unitGroup.add(lockPlate);
+
+      const lockCylinder = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.013, 0.013, 0.016, 16)),
+        handleMat
+      );
+      lockCylinder.rotation.x = Math.PI / 2;
+      lockCylinder.position.set(
+        W / 2 - sideThickness / 2,
+        plinthH + carcassH * 0.55,
+        D / 2 + 0.028
+      );
+      unitGroup.add(lockCylinder);
+
+      // Crisp procedural padlock emblem badge mounted on front top-right stile
+      const padlockTex = trackTex(createPadlockBadgeTexture(maxAnisotropy));
+      const padlockMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: padlockTex,
+          color: 0xffffff,
+          transparent: true,
+          roughness: 0.35,
+        })
+      );
+      structuralMaterials.push(padlockMat);
+      const padlockBadge = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(0.18, 0.18)),
+        padlockMat
+      );
+      padlockBadge.position.set(W / 2 - 0.14, H - headerH - 0.13, D / 2 + 0.024);
+      unitGroup.add(padlockBadge);
+
+      // Back panel
+      const backPanel = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(innerW, carcassH, backThickness)),
+        innerBackMat
+      );
+      backPanel.position.set(0, carcassCenterY, -D / 2 + backThickness / 2);
+      backPanel.castShadow = enableShadows;
+      backPanel.receiveShadow = enableShadows;
+      addArchitecturalEdges(backPanel, edgeColorHex, 0.42, edgeMaterials, geometriesToDispose);
+      unitGroup.add(backPanel);
+
+      // Crimson / Bordeaux Top Header with Padlock emblem
+      const tableauxHeaderTex = trackTex(
+        createTableauxHeaderTexture(unit.name, linkedZoneName, maxAnisotropy)
+      );
+      const tableauxHeaderLabelMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: tableauxHeaderTex,
+          color: 0xffffff,
+          roughness: 0.38,
+          metalness: 0.06,
+        })
+      );
+      structuralMaterials.push(tableauxHeaderLabelMat);
+
+      const headerGeo = trackGeo(new THREE.BoxGeometry(W + 0.05, headerH, D + 0.05));
+      const headerMesh = new THREE.Mesh(headerGeo, [
+        crimsonTrimMat,
+        crimsonTrimMat,
+        tableauxHeaderLabelMat, // Top face readable from Global / Top view
+        crimsonTrimMat,
+        tableauxHeaderLabelMat, // Front face (+Z)
+        crimsonTrimMat,
+      ]);
+      headerMesh.position.set(0, H - headerH / 2, 0);
+      headerMesh.castShadow = enableShadows;
+      headerMesh.receiveShadow = enableShadows;
+      addArchitecturalEdges(headerMesh, 0x7f1d1d, 0.5, edgeMaterials, geometriesToDispose);
+      unitGroup.add(headerMesh);
+
+      // 4 or 5 internal clickable shelves (TOP-TO-BOTTOM: Étagère 1..N)
+      const shelvesCount = Math.max(1, unit.shelvesCount);
+      const shelvesStartY = plinthH + 0.025;
+      const shelvesEndY = H - headerH - 0.025;
+      const shelfSlotH = (shelvesEndY - shelvesStartY) / shelvesCount;
+
+      for (let s = 0; s < shelvesCount; s++) {
+        const shelfIdx = s + 1;
+        const key = makeCompartmentKey(unit.id, 'shelf', shelfIdx);
+        const medCount = medCountsByCompartment[key] ?? 0;
+        const hasMeds = medCount > 0;
+
+        const boardThickness = 0.028;
+        const slotTopY = shelvesEndY - s * shelfSlotH;
+        const slotBottomY = slotTopY - shelfSlotH;
+        const slotCenterY = (slotTopY + slotBottomY) / 2;
+
+        const board = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW, boardThickness, innerD)),
+          bodyMat
+        );
+        board.position.set(0, slotBottomY + boardThickness / 2, backThickness / 2);
+        board.castShadow = enableShadows;
+        board.receiveShadow = enableShadows;
+        addArchitecturalEdges(board, edgeColorHex, 0.55, edgeMaterials, geometriesToDispose);
+        unitGroup.add(board);
+
+        // Distinctive crimson front shelf lip
+        const lipMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: hasMeds ? 0xdc2626 : isDark ? 0x991b1b : 0xb91c1c,
+            roughness: 0.36,
+            metalness: 0.14,
+          })
+        );
+        structuralMaterials.push(lipMat);
+        const lip = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW, boardThickness + 0.008, 0.022)),
+          lipMat
+        );
+        lip.position.set(0, slotBottomY + boardThickness / 2, D / 2 + 0.007);
+        unitGroup.add(lip);
+
+        const baseCol = hasMeds
+          ? new THREE.Color(0xdc2626).lerp(new THREE.Color(isDark ? 0x1e293b : 0xffffff), 0.74)
+          : new THREE.Color(isDark ? 0x261d24 : 0xfef2f2);
+        const idleOpacity = hasMeds ? 0.34 : 0.14;
+
+        const bayMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: baseCol,
+            roughness: 0.65,
+            metalness: 0.04,
+            transparent: true,
+            opacity: idleOpacity,
+            depthWrite: false,
+          })
+        );
+
+        const bayH = Math.max(0.08, shelfSlotH - boardThickness - 0.015);
+        const bayMesh = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW - 0.04, bayH, innerD - 0.05)),
+          bayMat
+        );
+        bayMesh.position.set(0, slotCenterY + boardThickness * 0.35, backThickness / 2 + 0.01);
+        addArchitecturalEdges(bayMesh, 0xb91c1c, 0.28, edgeMaterials, geometriesToDispose);
+        unitGroup.add(bayMesh);
+
+        // Schematic regulated red/white cartons on populated shelves
+        if (hasMeds) {
+          const boxCount = Math.min(5, Math.max(2, medCount * 2));
+          const palette = [
+            new THREE.Color('#DC2626'),
+            new THREE.Color('#B91C1C'),
+            new THREE.Color('#F87171'),
+          ];
+          const span = Math.min(innerW - 0.34, boxCount * 0.24);
+          for (let b = 0; b < boxCount; b++) {
+            const bx = -span / 2 + (boxCount === 1 ? 0 : (b / (boxCount - 1)) * span);
+            const propMat = trackMat(
+              new THREE.MeshStandardMaterial({
+                color: palette[b % palette.length],
+                roughness: 0.36,
+                metalness: 0.05,
+              })
+            );
+            structuralMaterials.push(propMat);
+
+            const wScale = 0.76 + ((b * 19) % 3) * 0.1;
+            const hScale = Math.min(0.75 + ((b * 31) % 4) * 0.1, (bayH * 0.64) / 0.11);
+            const boxH = 0.11 * hScale;
+
+            const boxProp = new THREE.Mesh(boxPropGeo, propMat);
+            boxProp.scale.set(wScale, hScale, 0.88);
+            boxProp.position.set(bx, slotBottomY + boardThickness + boxH / 2, D / 2 - 0.15);
+            boxProp.castShadow = enableShadows;
+            unitGroup.add(boxProp);
+
+            const band = new THREE.Mesh(boxBandGeo, medBandMat);
+            band.scale.set(wScale, Math.min(1, hScale * 0.7), 0.88);
+            band.position.set(bx, slotBottomY + boardThickness + boxH * 0.58, D / 2 - 0.15);
+            unitGroup.add(band);
+          }
+        }
+
+        registerCompartment({
+          compartmentType: 'shelf',
+          compartmentIndex: shelfIdx,
+          hitMesh: bayMesh,
+          visualMaterial: bayMat,
+          baseColor: baseCol,
+          baseOpacity: idleOpacity,
+          baseTransparent: true,
+          baseDepthWrite: false,
+          frameSize: [innerW + 0.025, shelfSlotH + 0.012, innerD + 0.05],
+          framePos: [0, slotCenterY + boardThickness * 0.2, backThickness / 2 + 0.01],
+          focusDistance: 2.15,
+          hasMeds,
+        });
+      }
+    } else if (unit.type === 'fridge') {
+      // -----------------------------------------------------------------------
+      // CASE F: Medical Pharmacy Fridge (2–8 °C) — Clean white insulated body,
+      //         glacier-blue/cyan header with +4.2°C readout, cool illuminated
+      //         interior, clickable clayettes (1..4) & translucent glass door
+      // -----------------------------------------------------------------------
+      const plinthH = 0.12;
+      const headerH = 0.26;
+      const sideThickness = 0.075;
+      const backThickness = 0.06;
+      const innerW = W - sideThickness * 2;
+      const innerD = D - backThickness;
+      const carcassH = H - plinthH - headerH;
+      const carcassCenterY = plinthH + carcassH / 2;
+
+      // Crisp clean medical-white insulated body
+      const fridgeBodyMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: isDark ? 0x2b394f : 0xffffff,
+          roughness: 0.26,
+          metalness: 0.06,
+          clearcoat: 0.55,
+          clearcoatRoughness: 0.2,
+        })
+      );
+      structuralMaterials.push(fridgeBodyMat);
+
+      // Cool illuminated interior liner (subtle cyan cold glow)
+      const fridgeInteriorMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: isDark ? 0x0e2a45 : 0xe0f2fe,
+          emissive: new THREE.Color(0x0ea5e9),
+          emissiveIntensity: isDark ? 0.22 : 0.14,
+          roughness: 0.32,
+          metalness: 0.05,
+        })
+      );
+      structuralMaterials.push(fridgeInteriorMat);
+
+      // Subtle vertical interior cold-chain LED light strips
+      const coldLedMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          emissive: new THREE.Color(0x38bdf8),
+          emissiveIntensity: isDark ? 1.15 : 0.85,
+          roughness: 0.2,
+        })
+      );
+      structuralMaterials.push(coldLedMat);
+
+      const glacierCyanMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0x0284c7,
+          roughness: 0.34,
+          metalness: 0.12,
+        })
+      );
+      structuralMaterials.push(glacierCyanMat);
+
+      // Ventilated lower compressor base grille
+      const plinth = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.02, plinthH, D - 0.04)),
+        plinthMat
+      );
+      plinth.position.set(0, plinthH / 2, -0.01);
+      plinth.castShadow = enableShadows;
+      plinth.receiveShadow = enableShadows;
+      unitGroup.add(plinth);
+
+      // Subtle glacier-cyan vent stripe on fridge base
+      const ventStripe = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.16, 0.022, 0.016)),
+        glacierCyanMat
+      );
+      ventStripe.position.set(0, plinthH * 0.5, D / 2 - 0.015);
+      unitGroup.add(ventStripe);
+
+      // Insulated white side walls + top floor & bottom insulated deck
+      const sideGeo = trackGeo(new THREE.BoxGeometry(sideThickness, carcassH, D));
+      const leftSide = new THREE.Mesh(sideGeo, fridgeBodyMat);
+      leftSide.position.set(-W / 2 + sideThickness / 2, carcassCenterY, 0);
+      leftSide.castShadow = enableShadows;
+      leftSide.receiveShadow = enableShadows;
+      addArchitecturalEdges(leftSide, 0x0284c7, 0.45, edgeMaterials, geometriesToDispose);
+      unitGroup.add(leftSide);
+
+      const rightSide = new THREE.Mesh(sideGeo, fridgeBodyMat);
+      rightSide.position.set(W / 2 - sideThickness / 2, carcassCenterY, 0);
+      rightSide.castShadow = enableShadows;
+      rightSide.receiveShadow = enableShadows;
+      addArchitecturalEdges(rightSide, 0x0284c7, 0.45, edgeMaterials, geometriesToDispose);
+      unitGroup.add(rightSide);
+
+      // Cool illuminated interior back panel & bottom interior floor
+      const backPanel = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(innerW, carcassH, backThickness)),
+        fridgeInteriorMat
+      );
+      backPanel.position.set(0, carcassCenterY, -D / 2 + backThickness / 2);
+      backPanel.castShadow = enableShadows;
+      backPanel.receiveShadow = enableShadows;
+      unitGroup.add(backPanel);
+
+      const bottomDeck = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(innerW, 0.035, innerD)),
+        fridgeInteriorMat
+      );
+      bottomDeck.position.set(0, plinthH + 0.0175, backThickness / 2);
+      unitGroup.add(bottomDeck);
+
+      // Twin slim vertical interior cold LED strips on left & right inner jambs
+      const ledStripGeo = trackGeo(new THREE.BoxGeometry(0.018, carcassH - 0.08, 0.022));
+      const leftLed = new THREE.Mesh(ledStripGeo, coldLedMat);
+      leftLed.position.set(-innerW / 2 + 0.012, carcassCenterY, D / 2 - 0.06);
+      unitGroup.add(leftLed);
+
+      const rightLed = new THREE.Mesh(ledStripGeo, coldLedMat);
+      rightLed.position.set(innerW / 2 - 0.012, carcassCenterY, D / 2 - 0.06);
+      unitGroup.add(rightLed);
+
+      // Glacier-Blue / Cyan Medical Header with digital 4.2°C readout
+      const fridgeHeaderTex = trackTex(createFridgeHeaderTexture(unit.name, maxAnisotropy));
+      const fridgeHeaderLabelMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          map: fridgeHeaderTex,
+          color: 0xffffff,
+          roughness: 0.34,
+          metalness: 0.06,
+        })
+      );
+      structuralMaterials.push(fridgeHeaderLabelMat);
+
+      const headerGeo = trackGeo(new THREE.BoxGeometry(W + 0.04, headerH, D + 0.04));
+      const headerMesh = new THREE.Mesh(headerGeo, [
+        glacierCyanMat,
+        glacierCyanMat,
+        fridgeHeaderLabelMat, // Top face readable from Global / Top view
+        glacierCyanMat,
+        fridgeHeaderLabelMat, // Front face (+Z)
+        glacierCyanMat,
+      ]);
+      headerMesh.position.set(0, H - headerH / 2, 0);
+      headerMesh.castShadow = enableShadows;
+      headerMesh.receiveShadow = enableShadows;
+      addArchitecturalEdges(headerMesh, 0x0369a1, 0.5, edgeMaterials, geometriesToDispose);
+      unitGroup.add(headerMesh);
+
+      // Clickable internal clayettes (Clayette 1..N, TOP-TO-BOTTOM)
+      const shelvesCount = Math.max(1, unit.shelvesCount);
+      const shelvesStartY = plinthH + 0.045;
+      const shelvesEndY = H - headerH - 0.035;
+      const shelfSlotH = (shelvesEndY - shelvesStartY) / shelvesCount;
+
+      const clayetteGlassMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: isDark ? 0x7dd3fc : 0xe0f2fe,
+          roughness: 0.08,
+          metalness: 0.14,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: isDark ? 0.42 : 0.52,
+          depthWrite: false,
+        })
+      );
+      structuralMaterials.push(clayetteGlassMat);
+
+      const clayetteRimMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: 0x0ea5e9,
+          emissive: new THREE.Color(0x0284c7),
+          emissiveIntensity: isDark ? 0.38 : 0.22,
+          roughness: 0.12,
+          metalness: 0.3,
+          clearcoat: 0.9,
+        })
+      );
+      structuralMaterials.push(clayetteRimMat);
+
+      for (let s = 0; s < shelvesCount; s++) {
+        const clayetteIdx = s + 1;
+        const key = makeCompartmentKey(unit.id, 'shelf', clayetteIdx);
+        const medCount = medCountsByCompartment[key] ?? 0;
+        const hasMeds = medCount > 0;
+
+        const rackThickness = 0.02;
+        const slotTopY = shelvesEndY - s * shelfSlotH;
+        const slotBottomY = slotTopY - shelfSlotH;
+        const slotCenterY = (slotTopY + slotBottomY) / 2;
+
+        // Tempered glass / metallic cold-chain clayette board
+        const clayetteBoard = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW - 0.02, rackThickness, innerD - 0.04)),
+          clayetteGlassMat
+        );
+        clayetteBoard.position.set(0, slotBottomY + rackThickness / 2, backThickness / 2 - 0.01);
+        addArchitecturalEdges(clayetteBoard, 0x38bdf8, 0.62, edgeMaterials, geometriesToDispose);
+        unitGroup.add(clayetteBoard);
+
+        // Luminous glacier-cyan front clayette rim
+        const clayetteRim = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW - 0.018, rackThickness + 0.008, 0.02)),
+          clayetteRimMat
+        );
+        clayetteRim.position.set(0, slotBottomY + rackThickness / 2, D / 2 - 0.03);
+        unitGroup.add(clayetteRim);
+
+        // Airy interactive hit bay inside each clayette
+        const baseCol = hasMeds
+          ? new THREE.Color(0x0ea5e9).lerp(new THREE.Color(isDark ? 0x0f172a : 0xffffff), 0.64)
+          : new THREE.Color(isDark ? 0x0c4a6e : 0xe0f2fe);
+        const idleOpacity = hasMeds ? (isDark ? 0.28 : 0.18) : 0.07;
+
+        const bayMat = trackMat(
+          new THREE.MeshStandardMaterial({
+            color: baseCol,
+            roughness: 0.5,
+            metalness: 0.05,
+            transparent: true,
+            opacity: idleOpacity,
+            depthWrite: false,
+          })
+        );
+
+        const bayH = Math.max(0.08, shelfSlotH - rackThickness - 0.015);
+        const bayMesh = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(innerW - 0.05, bayH, innerD - 0.07)),
+          bayMat
+        );
+        bayMesh.position.set(0, slotCenterY + rackThickness * 0.3, backThickness / 2 - 0.01);
+        unitGroup.add(bayMesh);
+
+        // Cold-chain schematic boxes/vials on populated clayettes
+        if (hasMeds) {
+          const boxCount = Math.min(5, Math.max(2, medCount * 2 + 1));
+          const palette = [
+            new THREE.Color('#0284C7'),
+            new THREE.Color('#38BDF8'),
+            new THREE.Color('#0369A1'),
+          ];
+          const span = Math.min(innerW - 0.34, boxCount * 0.24);
+          for (let b = 0; b < boxCount; b++) {
+            const bx = -span / 2 + (boxCount === 1 ? 0 : (b / (boxCount - 1)) * span);
+            const propMat = trackMat(
+              new THREE.MeshStandardMaterial({
+                color: palette[b % palette.length],
+                roughness: 0.34,
+                metalness: 0.06,
+              })
+            );
+            structuralMaterials.push(propMat);
+
+            const wScale = 0.72 + ((b * 17) % 3) * 0.1;
+            const hScale = Math.min(0.7 + ((b * 29) % 4) * 0.11, (bayH * 0.62) / 0.11);
+            const boxH = 0.11 * hScale;
+
+            const boxProp = new THREE.Mesh(boxPropGeo, propMat);
+            boxProp.scale.set(wScale, hScale, 0.84);
+            boxProp.position.set(bx, slotBottomY + rackThickness + boxH / 2, D / 2 - 0.17);
+            boxProp.castShadow = enableShadows;
+            unitGroup.add(boxProp);
+
+            const band = new THREE.Mesh(boxBandGeo, medBandMat);
+            band.scale.set(wScale, Math.min(1, hScale * 0.7), 0.84);
+            band.position.set(bx, slotBottomY + rackThickness + boxH * 0.58, D / 2 - 0.17);
+            unitGroup.add(band);
+          }
+        }
+
+        registerCompartment({
+          compartmentType: 'shelf',
+          compartmentIndex: clayetteIdx,
+          hitMesh: bayMesh,
+          visualMaterial: bayMat,
+          baseColor: baseCol,
+          baseOpacity: idleOpacity,
+          baseTransparent: true,
+          baseDepthWrite: false,
+          frameSize: [innerW + 0.025, shelfSlotH + 0.012, innerD + 0.03],
+          framePos: [0, slotCenterY + rackThickness * 0.18, backThickness / 2 - 0.01],
+          focusDistance: 2.15,
+          hasMeds,
+        });
+      }
+
+      // Outer Translucent Glazed Medical Fridge Door Frame + Vertical Chrome Handle
+      // (NOT registered in interactables so pointer clicks pass cleanly to each clayette inside!)
+      const doorZ = D / 2 + 0.018;
+      const frameThick = 0.055;
+      const frameDepth = 0.034;
+
+      const doorFrameMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: isDark ? 0x334155 : 0xf1f5f9,
+          roughness: 0.24,
+          metalness: 0.15,
+          clearcoat: 0.65,
+        })
+      );
+      structuralMaterials.push(doorFrameMat);
+
+      const topRail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.02, frameThick, frameDepth)),
+        doorFrameMat
+      );
+      topRail.position.set(0, H - headerH - frameThick / 2, doorZ);
+      addArchitecturalEdges(topRail, 0x0284c7, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(topRail);
+
+      const bottomRail = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(W - 0.02, frameThick, frameDepth)),
+        doorFrameMat
+      );
+      bottomRail.position.set(0, plinthH + frameThick / 2, doorZ);
+      addArchitecturalEdges(bottomRail, 0x0284c7, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(bottomRail);
+
+      const stileH = carcassH - frameThick * 2;
+      const stileGeo = trackGeo(new THREE.BoxGeometry(frameThick, stileH, frameDepth));
+
+      const leftDoorStile = new THREE.Mesh(stileGeo, doorFrameMat);
+      leftDoorStile.position.set(-W / 2 + frameThick / 2 + 0.01, carcassCenterY, doorZ);
+      addArchitecturalEdges(leftDoorStile, 0x0284c7, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(leftDoorStile);
+
+      const rightDoorStile = new THREE.Mesh(stileGeo, doorFrameMat);
+      rightDoorStile.position.set(W / 2 - frameThick / 2 - 0.01, carcassCenterY, doorZ);
+      addArchitecturalEdges(rightDoorStile, 0x0284c7, 0.55, edgeMaterials, geometriesToDispose);
+      unitGroup.add(rightDoorStile);
+
+      // Subtle translucent medical glass door pane (clearcoat, no transmission pass, depthWrite: false)
+      const doorGlassMat = trackMat(
+        new THREE.MeshPhysicalMaterial({
+          color: isDark ? 0xbae6fd : 0xe0f2fe,
+          roughness: 0.06,
+          metalness: 0.08,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.05,
+          transparent: true,
+          opacity: isDark ? 0.14 : 0.16,
+          depthWrite: false,
+        })
+      );
+      structuralMaterials.push(doorGlassMat);
+
+      const doorGlassPane = new THREE.Mesh(
+        trackGeo(new THREE.PlaneGeometry(W - frameThick * 2 - 0.02, stileH)),
+        doorGlassMat
+      );
+      doorGlassPane.position.set(0, carcassCenterY, doorZ + 0.004);
+      doorGlassPane.renderOrder = 3;
+      unitGroup.add(doorGlassPane);
+
+      // Tall vertical brushed-chrome refrigerator pull handle on right stile
+      const fridgeHandleBar = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.026, 0.56, 0.024)),
+        handleMat
+      );
+      fridgeHandleBar.position.set(W / 2 - frameThick / 2 - 0.01, carcassCenterY + 0.08, doorZ + 0.044);
+      unitGroup.add(fridgeHandleBar);
+
+      const fridgeHandleStandoffGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.024, 0.032));
+      const topStandoff = new THREE.Mesh(fridgeHandleStandoffGeo, handleMat);
+      topStandoff.position.set(W / 2 - frameThick / 2 - 0.01, carcassCenterY + 0.31, doorZ + 0.024);
+      unitGroup.add(topStandoff);
+
+      const botStandoff = new THREE.Mesh(fridgeHandleStandoffGeo, handleMat);
+      botStandoff.position.set(W / 2 - frameThick / 2 - 0.01, carcassCenterY - 0.15, doorZ + 0.024);
+      unitGroup.add(botStandoff);
     } else {
       // -----------------------------------------------------------------------
       // CASE B, C, D: Shelving / Drawer Cabinets (Back blocks, Parapharmacy, 5 Placards)
@@ -1622,6 +2490,8 @@ export function buildPharmacy3DScene(params: {
     unitsById,
     compartmentsByKey,
     interactables,
+    leftWallMaterials,
+    leftWallEdgeMaterials,
     dispose,
   };
 }

@@ -21,8 +21,8 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
   it('models the exact pharmacy spatial layout requested by the user', () => {
     const layout = cloneDefault3DLayout();
 
-    // 1 counter + 2 back blocks + 1 parapharmacy + 5 aisle cabinets = 9 units
-    assert.equal(layout.units.length, 9);
+    // 1 counter + 2 back blocks + 1 parapharmacy + 5 aisle cabinets + Armoire Tableaux + Frigo = 11 units
+    assert.equal(layout.units.length, 11);
 
     const counter = layout.units.find((u) => u.id === 'comptoir')!;
     assert.equal(counter.drawersCount, 4);
@@ -63,7 +63,27 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       assert.equal(cab.shelvesCount, 7);
     }
 
-    // All 7 required camera presets exist, and Allée 3 views right face from the right looking left
+    const tableaux = layout.units.find((u) => u.id === 'tableaux')!;
+    const frigo = layout.units.find((u) => u.id === 'frigo')!;
+    const placard1G = layout.units.find((u) => u.id === 'placard-1-gauche')!;
+    assert.ok(tableaux);
+    assert.ok(frigo);
+    assert.equal(tableaux.type, 'tableaux_cabinet');
+    assert.equal(tableaux.aisle, 'tableaux-frigo');
+    assert.equal(tableaux.zoneId, 'tableaux');
+    assert.equal(tableaux.shelvesCount, 5);
+    assert.equal(frigo.type, 'fridge');
+    assert.equal(frigo.aisle, 'tableaux-frigo');
+    assert.equal(frigo.zoneId, 'frigo');
+    assert.equal(frigo.shelvesCount, 4);
+    // Positioned behind Placard 1-Gauche (to the left), Armoire Tableaux in front of Frigo
+    assert.ok(tableaux.position.x < placard1G.position.x - 1.5);
+    assert.ok(frigo.position.x < placard1G.position.x - 1.5);
+    assert.ok(tableaux.position.z > frigo.position.z + 1.5);
+    assert.equal(getUnitZoneColor(tableaux, zonesById), '#DC2626');
+    assert.equal(getUnitZoneColor(frigo, zonesById), '#0284C7');
+
+    // All 8 required camera presets exist, including Tableaux & Frigo
     const presetIds = CAMERA_PRESETS.map((p) => p.id);
     assert.deepEqual(presetIds, [
       'global',
@@ -72,6 +92,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       'allee-1',
       'allee-2',
       'allee-3',
+      'tableaux-frigo',
       'top',
     ]);
     const allee3Preset = CAMERA_PRESETS.find((p) => p.id === 'allee-3')!;
@@ -80,18 +101,28 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     const rightFaceView = getCameraViewForUnit(rightFace);
     assert.ok(rightFaceView.position.x > 3);
     assert.ok(rightFaceView.target.x < rightFaceView.position.x);
+
+    const tableauxFrigoPreset = CAMERA_PRESETS.find((p) => p.id === 'tableaux-frigo')!;
+    assert.ok(tableauxFrigoPreset.position.x > tableaux.position.x);
+    assert.ok(tableauxFrigoPreset.target.x < tableauxFrigoPreset.position.x);
   });
 
-  it('updates parapharmacy drawers (4 or 5) and placard shelves (6 or 7) cleanly', () => {
+  it('updates parapharmacy drawers (4 or 5), placard shelves (6 or 7), tableaux shelves (4 or 5) and frigo clayettes (3-5) cleanly', () => {
     const base = cloneDefault3DLayout();
     const updated = applyLayoutStructureParams(base, {
       parapharmacieDrawers: 4,
       placardsShelves: 6,
+      tableauxShelves: 4,
+      frigoShelves: 3,
     });
 
     assert.equal(updated.parapharmacieDrawers, 4);
     assert.equal(updated.placardsShelves, 6);
+    assert.equal(updated.tableauxShelves, 4);
+    assert.equal(updated.frigoShelves, 3);
     assert.equal(updated.units.find((u) => u.id === 'parapharmacie')!.drawersCount, 4);
+    assert.equal(updated.units.find((u) => u.id === 'tableaux')!.shelvesCount, 4);
+    assert.equal(updated.units.find((u) => u.id === 'frigo')!.shelvesCount, 3);
     for (const cab of updated.units.filter((u) => u.type === 'aisle_cabinet')) {
       assert.equal(cab.shelvesCount, 6);
     }
@@ -113,11 +144,22 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(aisle3Focused.has('placard-3'), false);
     assert.equal(aisle3Focused.size, 1);
 
+    const tableauxFrigoFocused = getFocusedUnitIds(layout, 'tableaux-frigo', null)!;
+    assert.equal(tableauxFrigoFocused.has('tableaux'), true);
+    assert.equal(tableauxFrigoFocused.has('frigo'), true);
+    assert.equal(tableauxFrigoFocused.has('placard-1-gauche'), false);
+    assert.equal(tableauxFrigoFocused.size, 2);
+
     // Focusing a specific cabinet keeps its aisle pair visible
     const cabFocused = getFocusedUnitIds(layout, null, 'placard-2-gauche')!;
     assert.equal(cabFocused.has('placard-2-gauche'), true);
     assert.equal(cabFocused.has('placard-2-droite'), true);
     assert.equal(cabFocused.has('placard-1-gauche'), false);
+
+    const tableauxFocused = getFocusedUnitIds(layout, null, 'tableaux')!;
+    assert.equal(tableauxFocused.has('tableaux'), true);
+    assert.equal(tableauxFocused.has('frigo'), true);
+    assert.equal(tableauxFocused.has('placard-1-gauche'), false);
   });
 
   it('resolves medications to valid 3D compartments and clamps when shelf count shrinks', () => {
@@ -188,9 +230,37 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     const resolvedTextOnly = resolveMedication3DLocation(textOnlyRightFaceMed, layout7)!;
     assert.equal(resolvedTextOnly.unitId, 'placard-2-droite-face-droite');
     assert.equal(resolvedTextOnly.compartmentIndex, 2);
+
+    // Frigo meds resolve directly to Frigo (2-8 °C) clayettes, including legacy arriere-gauche refs
+    const lantus = MEDICATIONS.find((m) => m.id === 'lantus-solostar')!;
+    const resolvedLantus = resolveMedication3DLocation(lantus, layout7)!;
+    assert.equal(resolvedLantus.unitId, 'frigo');
+    assert.equal(resolvedLantus.compartmentType, 'shelf');
+    assert.equal(resolvedLantus.compartmentIndex, 1);
+    assert.equal(resolvedLantus.label, 'Frigo (2–8 °C) · Clayette 1');
+
+    const legacyFrigoMed = {
+      ...lantus,
+      furniture3dId: 'arriere-gauche',
+      compartmentType: 'drawer' as const,
+      compartmentIndex: 2,
+      emplacementExact: 'Clayette 2 · Vaccins',
+    };
+    const resolvedLegacyFrigo = resolveMedication3DLocation(legacyFrigoMed, layout7)!;
+    assert.equal(resolvedLegacyFrigo.unitId, 'frigo');
+    assert.equal(resolvedLegacyFrigo.compartmentType, 'shelf');
+    assert.equal(resolvedLegacyFrigo.compartmentIndex, 2);
+
+    // Armoire Tableaux meds resolve to tableaux shelves
+    const lexomil = MEDICATIONS.find((m) => m.id === 'lexomil-6')!;
+    const resolvedLexomil = resolveMedication3DLocation(lexomil, layout7)!;
+    assert.equal(resolvedLexomil.unitId, 'tableaux');
+    assert.equal(resolvedLexomil.compartmentType, 'shelf');
+    assert.equal(resolvedLexomil.compartmentIndex, 1);
+    assert.equal(resolvedLexomil.label, 'Armoire Tableaux · Étagère 1');
   });
 
-  it('sanitizes partial/legacy v1/v2 layout configs, migrates placard-3 and upgrades version to 3', () => {
+  it('sanitizes partial/legacy v1/v2 layout configs, migrates placard-3 and upgrades version to 4', () => {
     const sanitized = sanitizePharmacy3DLayout({
       version: 1,
       parapharmacieDrawers: 4,
@@ -202,14 +272,18 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
         { id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' },
       ],
     });
-    assert.equal(sanitized.version, 3);
+    assert.equal(sanitized.version, 4);
     assert.equal(sanitized.units.length, DEFAULT_PHARMACY_3D_LAYOUT.units.length);
     assert.equal(sanitized.parapharmacieDrawers, 4);
     assert.equal(sanitized.placardsShelves, 6);
+    assert.equal(sanitized.tableauxShelves, 5);
+    assert.equal(sanitized.frigoShelves, 4);
     assert.equal(sanitized.units.find((u) => u.id === 'comptoir')!.name, 'Comptoir (Module vert)');
     assert.equal(sanitized.units.find((u) => u.id === 'parapharmacie')!.shelvesCount, 6);
     assert.equal(sanitized.units.find((u) => u.id === 'arriere-gauche')!.shelvesCount, 6);
     assert.equal(sanitized.units.find((u) => u.id === 'placard-3'), undefined);
+    assert.ok(sanitized.units.find((u) => u.id === 'tableaux'));
+    assert.ok(sanitized.units.find((u) => u.id === 'frigo'));
     const rightFace = sanitized.units.find((u) => u.id === 'placard-2-droite-face-droite')!;
     assert.equal(rightFace.name, 'Placard Sirops Custom');
     assert.equal(rightFace.shelvesCount, 6);
@@ -220,7 +294,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       version: 2,
       units: [{ id: 'placard-3', name: 'Placard 3', zoneId: 'sirops' }],
     });
-    assert.equal(v2Default.version, 3);
+    assert.equal(v2Default.version, 4);
     const upgradedRightFace = v2Default.units.find(
       (u) => u.id === 'placard-2-droite-face-droite'
     )!;
@@ -259,5 +333,40 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(generalZ.zoneId, 'general-az');
     assert.equal(generalZ.unitId, 'placard-2-droite');
     assert.equal(generalZ.letterHint, 'Z');
+
+    // Guidance route & compact badges for Armoire Tableaux and Frigo (2-8 °C)
+    const tableauxUnit = layout.units.find((u) => u.id === 'tableaux')!;
+    const frigoUnit = layout.units.find((u) => u.id === 'frigo')!;
+    assert.equal(
+      formatCompact3DLocationBadge(tableauxUnit, 'shelf', 2),
+      'Tableaux · Ét. 2'
+    );
+    assert.equal(
+      formatCompact3DLocationBadge(frigoUnit, 'shelf', 1),
+      'Frigo · Clay. 1'
+    );
+
+    const tableauxRoute = buildGuidanceRouteInfo(tableauxUnit, 'shelf', 1);
+    assert.equal(
+      tableauxRoute.routeText,
+      'Entrée arrière › Couloir Tableaux & Frigo › Armoire Tableaux › Étagère 1'
+    );
+    assert.ok(tableauxRoute.waypoints.some((w) => w.x < -4.5));
+
+    const frigoRoute = buildGuidanceRouteInfo(frigoUnit, 'shelf', 2);
+    assert.equal(
+      frigoRoute.routeText,
+      'Entrée arrière › Couloir Tableaux & Frigo › Frigo (2–8 °C) › Clayette 2'
+    );
+    assert.ok(frigoRoute.waypoints.some((w) => w.z <= -4.0));
+
+    // Fallback inference for Tableaux & Frigo keywords
+    const tableauxFallback = inferFallback3DLocation('Xanax 0.5', layout, ZONES)!;
+    assert.equal(tableauxFallback.zoneId, 'tableaux');
+    assert.equal(tableauxFallback.unitId, 'tableaux');
+
+    const frigoFallback = inferFallback3DLocation('Insuline NovoRapid', layout, ZONES)!;
+    assert.equal(frigoFallback.zoneId, 'frigo');
+    assert.equal(frigoFallback.unitId, 'frigo');
   });
 });

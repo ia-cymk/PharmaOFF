@@ -93,6 +93,9 @@ const MEDICATION_ALIASES: Record<string, string[]> = {
   'anthelios-uvmune-400': ['la roche posay', 'lrp', 'ecran solaire', 'creme solaire', 'spf 50'],
   'bioderma-crealine-h2o': ['eau micellaire', 'demaquillant', 'bioderma', 'crealine'],
   'serum-physio-gilbert': ['chlorure de sodium', 'nacl', 'unidose', 'lavage nez', 'serum phy'],
+  'lexomil-6': ['bromazepam', 'baguette', 'anxiolytique', 'benzodiazepine', 'tableau', 'somnifere', 'stress'],
+  'rivotril-2': ['clonazepam', 'rivotril', 'antiepileptique', 'benzodiazepine', 'tableau', 'psychotrope'],
+  'tramadol-50': ['tramadol', 'opioide', 'antalgique fort', 'palier 2', 'tableau', 'douleur forte'],
 };
 
 function scoreField(queryNorm: string, queryPhonetic: string, rawField: string, weight: number): number {
@@ -311,6 +314,13 @@ export function inferProbableZoneId(query: string, zones: Zone[]): string {
   }
   if (/\b(frigo|vaccin|insuline|stylo|froid|ovitrelle|glargine)\b/.test(norm)) {
     return pickIfExists('frigo');
+  }
+  if (
+    /\b(tableau|tableaux|lexomil|bromazepam|rivotril|clonazepam|tramadol|xanax|alprazolam|temesta|lorazepam|stilnox|zolpidem|imovane|zopiclone|valium|diazepam|morphine|opioide|benzodiazepine|psychotrope|stupefiant|somnifere)\b/.test(
+      norm
+    )
+  ) {
+    return pickIfExists('tableaux');
   }
   if (/\b(solaire|spf|ecran|micellaire|demaquill|parapharma|bioderma|avene|cerave|uriage|roche posay)\b/.test(norm)) {
     return pickIfExists('parapharmacie');

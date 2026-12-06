@@ -172,19 +172,20 @@ export const ZONES: Zone[] = [
     id: 'frigo',
     nom: 'Chaîne du Froid (Frigo)',
     nomCourt: 'Frigo',
-    couleur: '#0369A1',
+    couleur: '#0284C7',
     couleurTexte: '#FFFFFF',
     ordre: 6,
     nombreEtageres: 4,
     typeMeuble: 'Frigo',
     regleClassement: 'Par famille thérapeutique (Insulines, Vaccins, Collyres froids)',
     estAlphabetique: false,
-    descriptionPhysique: 'Réfrigérateur vitré médical (2°C – 8°C) au fond à gauche du comptoir',
+    descriptionPhysique:
+      'Réfrigérateur vitré médical (2–8 °C) dans le couloir gauche, derrière Placard 1-Gauche (juste derrière l’Armoire Tableaux)',
     etageres: [
-      'Clayette 1 (haut) : Insulines stylos et cartouches (Lantus, NovoRapid...)',
+      'Clayette 1 : Insulines stylos et cartouches (Lantus, NovoRapid...)',
       'Clayette 2 : Vaccins et sérums (Vaxigrip Tetra, Tétanos...)',
       'Clayette 3 : Collyres et hormones au frais (Xalatan, Ovitrelle...)',
-      'Bac bas : Probiotiques réfrigérés et suppositoires sensibles',
+      'Clayette 4 : Probiotiques réfrigérés et suppositoires sensibles',
     ],
     exemplesFormes: 'Stylos injectables, vaccins, flacons thermolabiles',
     astuceStagiaire:
@@ -215,6 +216,31 @@ export const ZONES: Zone[] = [
     exemplesFormes: 'Crèmes solaires, eaux micellaires, sérums, hygiène bébé',
     astuceStagiaire:
       'Espace accessible directement à gauche du comptoir sans traverser le passage central arrière.',
+  },
+  {
+    id: 'tableaux',
+    nom: 'Armoire Tableaux',
+    nomCourt: 'Tableaux',
+    couleur: '#DC2626',
+    couleurTexte: '#FFFFFF',
+    ordre: 8,
+    nombreEtageres: 5,
+    typeMeuble: 'Rayonnage',
+    regleClassement:
+      'Alphabétique A-Z sous clé — Ordonnance sécurisée & inscription au registre obligatoire',
+    estAlphabetique: true,
+    descriptionPhysique:
+      'Armoire réglementée rouge/bordeaux à gauche derrière Placard 1-Gauche (1er meuble du couloir Tableaux & Frigo)',
+    etageres: [
+      'Étagère 1 : Anxiolytiques & benzodiazépines (Lexomil, Xanax, Témesta...)',
+      'Étagère 2 : Antiépileptiques & psychotropes réglementés (Rivotril, Gardenal...)',
+      'Étagère 3 : Antalgiques opioïdes palier II/III (Tramadol, Codéine...)',
+      'Étagère 4 : Hypnotiques & somnifères réglementés (Stilnox, Imovane...)',
+      'Étagère 5 : Réserve Tableaux & spécialités sous contrôle renforcé',
+    ],
+    exemplesFormes: 'Benzodiazépines, antalgiques opioïdes, psychotropes (Tableaux)',
+    astuceStagiaire:
+      'Vérifiez toujours la validité de l’ordonnance sécurisée, inscrivez la délivrance au registre / ordonnancier et alertez sur le risque de somnolence.',
   },
 ];
 
@@ -998,9 +1024,9 @@ export const MEDICATIONS: Medication[] = [
     formeGalenique: 'Stylo prérempli injectable (3 ml)',
     classeTherapeutique: 'Antidiabétique — Insuline basale lente',
     zoneId: 'frigo',
-    emplacementExact: 'Bloc Arrière-Gauche · Tiroir 1 · Insulines (Frigo)',
-    furniture3dId: 'arriere-gauche',
-    compartmentType: 'drawer',
+    emplacementExact: 'Frigo (2–8 °C) · Clayette 1 · Insulines',
+    furniture3dId: 'frigo',
+    compartmentType: 'shelf',
     compartmentIndex: 1,
     regleParticuliere: 'Au frigo (2°C – 8°C) avant ouverture — Ne jamais congeler',
     momentPrise: 'Indifférent',
@@ -1034,9 +1060,9 @@ export const MEDICATIONS: Medication[] = [
     formeGalenique: 'Seringue préremplie injectable',
     classeTherapeutique: 'Vaccin antigrippal',
     zoneId: 'frigo',
-    emplacementExact: 'Bloc Arrière-Gauche · Tiroir 2 · Vaccins (Frigo)',
-    furniture3dId: 'arriere-gauche',
-    compartmentType: 'drawer',
+    emplacementExact: 'Frigo (2–8 °C) · Clayette 2 · Vaccins',
+    furniture3dId: 'frigo',
+    compartmentType: 'shelf',
     compartmentIndex: 2,
     regleParticuliere: 'Au frigo (2°C – 8°C) — Transport sous pochette isotherme',
     momentPrise: 'Indifférent',
@@ -1153,6 +1179,126 @@ export const MEDICATIONS: Medication[] = [
     questionsPatient: [
       'Pour un nourrisson (rappeler le couchage sur le côté pour le lavage nasal) ?',
     ],
+  },
+  {
+    id: 'lexomil-6',
+    nomCommercial: 'Lexomil',
+    dci: 'Bromazépam',
+    dosage: '6 mg',
+    formeGalenique: 'Comprimé quadrisécable (Baguette)',
+    classeTherapeutique: 'Anxiolytique — Benzodiazépine (Tableau)',
+    zoneId: 'tableaux',
+    emplacementExact: 'Armoire Tableaux · Étagère 1 · Lettre L',
+    furniture3dId: 'tableaux',
+    compartmentType: 'shelf',
+    compartmentIndex: 1,
+    regleParticuliere:
+      'Ordonnance sécurisée & inscription au registre obligatoires — Somnolence / dépendance',
+    momentPrise: 'Indifférent',
+    frigo: false,
+    grossesse: 'Contre-indiqué',
+    ordonnance: 'Ordonnance / Tableau A',
+    posologie:
+      'Adulte : généralement 1/4 à 1/2 baguette (1,5 à 3 mg) 2 à 3 fois/jour selon l’ordonnance ; dose réduite de moitié chez le sujet âgé.',
+    dureeEtRegles:
+      'Durée la plus courte possible (max 8 à 12 semaines, décroissance incluse). Ne jamais arrêter brutalement. Zéro alcool.',
+    effetsIndesirables:
+      'Somnolence diurne, baisse de vigilance, troubles de la mémoire, faiblesse musculaire (risque de chute chez le sujet âgé), dépendance.',
+    phraseComptoir: {
+      fr: '« Respectez exactement la fraction de baguette prescrite, évitez de conduire après la prise et ne l’arrêtez jamais d’un coup sans avis médical. »',
+      darija: '« Tebbe3 b d-debt l-qisma dyal l-7ebba lli kteb t-tbib, ma t-sougch morah w ma t-qet3ouch f merra bla ma t-chawer t-tbib. »',
+    },
+    conseilComptoir: [
+      'Vérifier la conformité de l’ordonnance (date, identité, posologie en toutes lettres) et enregistrer la délivrance au registre réglementaire.',
+      'Expliquer comment casser proprement la baguette quadrisécable (1/4 = 1,5 mg) et privilégier la prise principale le soir.',
+      'Interdire l’alcool et alerter sur la somnolence (conduite automobile, machines, risque de chute).',
+    ],
+    questionsPatient: [
+      'Le patient conduit-il ou prend-il un autre sédatif / antalgique opioïde (risque de surdosage) ?',
+      'S’agit-il d’une première prescription ou d’un renouvellement conforme à la durée réglementaire ?',
+    ],
+    alerteVigilance:
+      'Ordonnance sécurisée + inscription au registre obligatoires. Risque élevé de somnolence, dépendance et dépression respiratoire si associé à l’alcool ou aux opioïdes.',
+  },
+  {
+    id: 'rivotril-2',
+    nomCommercial: 'Rivotril',
+    dci: 'Clonazépam',
+    dosage: '2 mg',
+    formeGalenique: 'Comprimé quadrisécable',
+    classeTherapeutique: 'Antiépileptique — Benzodiazépine réglementée (Tableau)',
+    zoneId: 'tableaux',
+    emplacementExact: 'Armoire Tableaux · Étagère 2 · Lettre R',
+    furniture3dId: 'tableaux',
+    compartmentType: 'shelf',
+    compartmentIndex: 2,
+    regleParticuliere:
+      'Ordonnance sécurisée & registre stricts — Ne jamais interrompre brutalement',
+    momentPrise: 'Indifférent',
+    frigo: false,
+    grossesse: 'Contre-indiqué',
+    ordonnance: 'Ordonnance / Tableau A',
+    posologie:
+      'Strictement selon schéma progressif du neurologue ou prescripteur (souvent 1/4 à 1 comprimé/jour en prises fractionnées).',
+    dureeEtRegles:
+      'Délivrance strictement encadrée avec contrôle d’ordonnance et registre. Tout arrêt doit être très progressif pour éviter des crises convulsives ou un sevrage.',
+    effetsIndesirables:
+      'Somnolence marquée, vertiges, ataxie (troubles de l’équilibre), ralentissement psychomoteur, dépendance.',
+    phraseComptoir: {
+      fr: '« Prenez exactement la dose prescrite chaque jour sans jamais arrêter brusquement, et évitez la conduite en raison de la somnolence. »',
+      darija: '« Khoud nefss l-qiyass lli kteb t-tbib kolla nhar bla ma t-qet3ou f merra, w b3ed 3la s-sogan hit kay-jib n-n3ass. »',
+    },
+    conseilComptoir: [
+      'Contrôler rigoureusement l’ordonnance réglementaire (prescripteur, date, durée) et reporter la délivrance sur le registre.',
+      'Rappeler l’observance quotidienne stricte : un oubli prolongé ou un arrêt brutal expose à un rebond convulsif ou un syndrome de sevrage.',
+      'Vigilance conduite, chutes nocturnes et contre-indication absolue avec l’alcool.',
+    ],
+    questionsPatient: [
+      'L’ordonnance réglementaire est-elle originale, datée et non expirée ?',
+      'Le patient associe-t-il d’autres traitements sédatifs ou antalgiques centraux ?',
+    ],
+    alerteVigilance:
+      'Zone réglementée (Tableaux) : ordonnance sécurisée + inscription registre indispensables. Forte vigilance somnolence, chutes et risque d’abus/dépendance.',
+  },
+  {
+    id: 'tramadol-50',
+    nomCommercial: 'Tramadol',
+    dci: 'Chlorhydrate de tramadol',
+    dosage: '50 mg',
+    formeGalenique: 'Gélule',
+    classeTherapeutique: 'Antalgique opioïde palier II (Tableau)',
+    zoneId: 'tableaux',
+    emplacementExact: 'Armoire Tableaux · Étagère 3 · Lettre T',
+    furniture3dId: 'tableaux',
+    compartmentType: 'shelf',
+    compartmentIndex: 3,
+    regleParticuliere:
+      'Ordonnance obligatoire & registre — Max 400 mg/j · Vigilance somnolence & dépendance',
+    momentPrise: 'Indifférent',
+    frigo: false,
+    grossesse: 'Contre-indiqué',
+    ordonnance: 'Ordonnance / Tableau A',
+    posologie:
+      'Adulte & Ado (> 12 ans) : 50 à 100 mg (1 à 2 gélules) toutes les 4 à 6 heures selon la douleur, sans jamais dépasser 400 mg/24 h.',
+    dureeEtRegles:
+      'Utiliser la dose efficace la plus faible sur la durée la plus courte. Avaler avec un verre d’eau sans écraser ; éviter alcool et benzodiazépines.',
+    effetsIndesirables:
+      'Nausées, vertiges, somnolence, constipation, sueurs ; risque convulsif et syndrome sérotoninergique en cas d’interactions.',
+    phraseComptoir: {
+      fr: '« Prenez 1 gélule toutes les 6 heures si la douleur reste forte, sans dépasser la dose prescrite, et évitez de conduire à cause des vertiges et de la somnolence. »',
+      darija: '« Khoud 7ebba w7da kolla 6 swaye3 ila bqa l-wje3 qwi, bla ma tfout l-qiyass dyal t-tbib, w ma t-sougch hit kay-dir d-doukha w n-n3ass. »',
+    },
+    conseilComptoir: [
+      'Vérifier l’ordonnance, consigner la délivrance au registre et ne jamais délivrer sans prescription médicale.',
+      'Prévenir des vertiges, nausées (prise possible pendant un repas) et de la somnolence incompatibles avec la conduite.',
+      'Ne pas cumuler avec d’autres produits contenant déjà du tramadol (ex: associations paracétamol + tramadol) ni avec des benzodiazépines sans avis médical.',
+    ],
+    questionsPatient: [
+      'Le patient prend-il un antidépresseur, un antiépileptique ou une benzodiazépine (risque d’interaction) ?',
+      'A-t-il déjà une association paracétamol + tramadol à la maison ?',
+    ],
+    alerteVigilance:
+      'Ordonnance sécurisée / registre obligatoires. Vigilance somnolence, vertiges, risque de dépendance et de dépression respiratoire (ne pas associer alcool / benzodiazépines).',
   },
 ];
 

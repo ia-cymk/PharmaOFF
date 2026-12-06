@@ -68,6 +68,17 @@ test('zone filter isolates medications cleanly and composes with search query', 
   assert.equal(frigoMeds.length, 2);
   assert.ok(frigoMeds.every((m) => m.medication.zoneId === 'frigo'));
 
+  const tableauxMeds = searchMedications(MEDICATIONS, '', 'tableaux');
+  assert.equal(tableauxMeds.length, 3);
+  assert.ok(tableauxMeds.every((m) => m.medication.zoneId === 'tableaux'));
+
+  const lexomil = searchMedications(MEDICATIONS, 'bromazepam');
+  assert.equal(lexomil[0].medication.id, 'lexomil-6');
+  const rivotril = searchMedications(MEDICATIONS, 'rivotril');
+  assert.equal(rivotril[0].medication.id, 'rivotril-2');
+  const tramadol = searchMedications(MEDICATIONS, 'tramadol');
+  assert.equal(tramadol[0].medication.id, 'tramadol-50');
+
   const atbAugmentin = searchMedications(MEDICATIONS, 'amoxicilline', 'atb-az');
   assert.ok(atbAugmentin.length >= 2);
   assert.ok(atbAugmentin.some((m) => m.medication.nomCommercial === 'Augmentin'));
@@ -90,6 +101,7 @@ test('unknown medication returns empty array and computes fallback initial lette
   assert.equal(inferProbableZoneId('Sirop toux sèche', zones), 'sirops');
   assert.equal(inferProbableZoneId('Pommade cicatrisante', zones), 'pommades');
   assert.equal(inferProbableZoneId('Cefixime ATB', zones), 'atb-az');
+  assert.equal(inferProbableZoneId('Xanax 0.5 mg', zones), 'tableaux');
   assert.equal(inferProbableZoneId('Bepanthen comprimé', zones), 'general-az');
 });
 

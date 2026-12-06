@@ -25,12 +25,16 @@ export function Layout3DStructureModal({
 }: Layout3DStructureModalProps) {
   const [paraDrawers, setParaDrawers] = useState<4 | 5>(layout.parapharmacieDrawers);
   const [placardsShelves, setPlacardsShelves] = useState<6 | 7>(layout.placardsShelves);
+  const [tableauxShelves, setTableauxShelves] = useState<4 | 5>(layout.tableauxShelves ?? 5);
+  const [frigoShelves, setFrigoShelves] = useState<3 | 4 | 5>(layout.frigoShelves ?? 4);
   const [unitsDraft, setUnitsDraft] = useState<Furniture3DUnit[]>(layout.units);
 
   useEffect(() => {
     if (!isOpen) return;
     setParaDrawers(layout.parapharmacieDrawers);
     setPlacardsShelves(layout.placardsShelves);
+    setTableauxShelves(layout.tableauxShelves ?? 5);
+    setFrigoShelves(layout.frigoShelves ?? 4);
     setUnitsDraft(
       layout.units.map((u) => ({
         ...u,
@@ -56,6 +60,10 @@ export function Layout3DStructureModal({
           patch.zoneId !== undefined
             ? u.id === 'placard-2-droite-face-droite' && patch.zoneId === 'sirops'
               ? '#047857'
+              : u.id === 'tableaux' && patch.zoneId === 'tableaux'
+              ? '#DC2626'
+              : u.id === 'frigo' && patch.zoneId === 'frigo'
+              ? '#0284C7'
               : undefined
             : u.visualColor;
         return {
@@ -72,6 +80,8 @@ export function Layout3DStructureModal({
     const defaults = cloneDefault3DLayout();
     setParaDrawers(defaults.parapharmacieDrawers);
     setPlacardsShelves(defaults.placardsShelves);
+    setTableauxShelves(defaults.tableauxShelves);
+    setFrigoShelves(defaults.frigoShelves);
     setUnitsDraft(defaults.units);
   };
 
@@ -85,14 +95,18 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 3,
+        version: 4,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
+        tableauxShelves,
+        frigoShelves,
         units: cleanedUnits,
       },
       {
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
+        tableauxShelves,
+        frigoShelves,
       }
     );
 
@@ -201,6 +215,58 @@ export function Layout3DStructureModal({
                     }`}
                   >
                     {count} étages
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-rose-200/80 bg-rose-50/50 p-3.5 dark:border-rose-900/50 dark:bg-rose-950/20">
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                Étagères Armoire Tableaux
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                Zone réglementée derrière Placard 1-Gauche
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                {([4, 5] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={tableauxShelves === count}
+                    onClick={() => setTableauxShelves(count)}
+                    className={`min-h-[42px] rounded-xl border-2 font-mono text-xs font-bold tabular-nums transition-colors ${
+                      tableauxShelves === count
+                        ? 'border-[#DC2626] bg-[#DC2626] text-white dark:border-rose-400 dark:bg-rose-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                    }`}
+                  >
+                    {count} étagères
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3.5 dark:border-sky-900/50 dark:bg-sky-950/20">
+              <p className="text-xs font-extrabold text-slate-900 dark:text-white">
+                Clayettes Frigo (2–8 °C)
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                Chaîne du froid derrière l’Armoire Tableaux
+              </p>
+              <div className="mt-2.5 grid grid-cols-3 gap-2">
+                {([3, 4, 5] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={frigoShelves === count}
+                    onClick={() => setFrigoShelves(count)}
+                    className={`min-h-[42px] rounded-xl border-2 font-mono text-xs font-bold tabular-nums transition-colors ${
+                      frigoShelves === count
+                        ? 'border-[#0284C7] bg-[#0284C7] text-white dark:border-sky-400 dark:bg-sky-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                    }`}
+                  >
+                    {count} clayettes
                   </button>
                 ))}
               </div>

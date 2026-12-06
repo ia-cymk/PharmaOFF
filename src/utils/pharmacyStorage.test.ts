@@ -272,7 +272,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     });
 
     const migrated = loadPharmacyData(storage);
-    assert.equal(migrated.layout3d.version, 3);
+    assert.equal(migrated.layout3d.version, 4);
     assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
 
     const rightFace = migrated.layout3d.units.find(
@@ -294,6 +294,108 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       siropsZone.descriptionPhysique,
       'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit'
     );
+  });
+
+  it('migrates v3 localStorage to v4 adding Armoire Tableaux, Frigo 3D, Tableaux zone/examples while preserving user medications', () => {
+    const base = cloneDefaultData();
+    const customUserMed = createQuickMedication(
+      {
+        nomCommercial: 'Mon Produit Perso',
+        dci: 'Molécule Perso',
+        zoneId: 'general-az',
+        emplacementExact: 'Placard 2-Gauche · Étagère 2 · Lettre M',
+      },
+      new Set(base.medications.map((m) => m.id))
+    );
+    const customFrigoMed = createQuickMedication(
+      {
+        nomCommercial: 'NovoRapid FlexPen',
+        dci: 'Insuline asparte',
+        zoneId: 'frigo',
+        emplacementExact: 'Bloc Arrière-Gauche · Tiroir 1 · Insulines',
+      },
+      new Set([...base.medications.map((m) => m.id), customUserMed.id])
+    );
+    customFrigoMed.furniture3dId = 'arriere-gauche';
+    customFrigoMed.compartmentType = 'drawer';
+    customFrigoMed.compartmentIndex = 1;
+
+    const legacyV3Payload = {
+      version: 1,
+      pharmacyName: 'Pharmacie Atlas',
+      zones: base.zones
+        .filter((z) => z.id !== 'tableaux')
+        .map((z) =>
+          z.id === 'frigo'
+            ? {
+                ...z,
+                couleur: '#0E7490',
+                descriptionPhysique:
+                  'Réfrigérateur médical vitré en arrière-comptoir avec thermomètre',
+              }
+            : z
+        ),
+      medications: [
+        customUserMed,
+        customFrigoMed,
+        ...base.medications
+          .filter((m) => m.zoneId !== 'tableaux')
+          .map((m) =>
+            m.zoneId === 'frigo'
+              ? {
+                  ...m,
+                  furniture3dId: 'arriere-gauche',
+                  compartmentType: 'drawer' as const,
+                  compartmentIndex: m.id === 'vaxigrip-tetra' ? 2 : 1,
+                  emplacementExact:
+                    m.id === 'vaxigrip-tetra'
+                      ? 'Clayette 2 · Vaccins'
+                      : 'Clayette 1 (haut) · Insulines',
+                }
+              : m
+          ),
+      ],
+      layout3d: {
+        version: 3,
+        parapharmacieDrawers: 5,
+        placardsShelves: 7,
+        units: base.layout3d.units.filter((u) => u.id !== 'tableaux' && u.id !== 'frigo'),
+      },
+    };
+
+    const storage = createMemoryStorage({
+      [PHARMACY_STORAGE_KEY]: JSON.stringify(legacyV3Payload),
+    });
+
+    const migrated = loadPharmacyData(storage);
+    assert.equal(migrated.pharmacyName, 'Pharmacie Atlas');
+    assert.equal(migrated.layout3d.version, 4);
+    assert.ok(migrated.layout3d.units.find((u) => u.id === 'tableaux'));
+    assert.ok(migrated.layout3d.units.find((u) => u.id === 'frigo'));
+
+    // Preserves custom user medications
+    assert.ok(migrated.medications.some((m) => m.nomCommercial === 'Mon Produit Perso'));
+    assert.ok(migrated.medications.some((m) => m.nomCommercial === 'NovoRapid FlexPen'));
+
+    // Adds Tableaux zone and 3 Moroccan examples
+    const tableauxZone = migrated.zones.find((z) => z.id === 'tableaux');
+    assert.ok(tableauxZone);
+    assert.equal(tableauxZone.couleur, '#DC2626');
+    const tableauxMeds = migrated.medications.filter((m) => m.zoneId === 'tableaux');
+    assert.equal(tableauxMeds.length, 3);
+    for (const med of tableauxMeds) {
+      assert.equal(med.furniture3dId, 'tableaux');
+      assert.equal(med.compartmentType, 'shelf');
+    }
+
+    // Relinks all Frigo meds (built-in + custom user-added) directly to Frigo 3D clayettes
+    const frigoMeds = migrated.medications.filter((m) => m.zoneId === 'frigo');
+    assert.equal(frigoMeds.length, 3);
+    for (const med of frigoMeds) {
+      assert.equal(med.furniture3dId, 'frigo');
+      assert.equal(med.compartmentType, 'shelf');
+      assert.ok((med.compartmentIndex ?? 0) >= 1 && (med.compartmentIndex ?? 0) <= 4);
+    }
   });
 });
 

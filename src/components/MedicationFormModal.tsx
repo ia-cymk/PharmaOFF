@@ -103,7 +103,9 @@ export function MedicationFormModal({
       setMomentPrise('Indifférent');
       setFrigo(fallbackZone === 'frigo');
       setGrossesse('Prudence');
-      setOrdonnance('Conseil / Libre');
+      setOrdonnance(
+        fallbackZone === 'tableaux' ? 'Ordonnance / Tableau A' : 'Conseil / Libre'
+      );
       setPosologie('');
       setDureeEtRegles('');
       setEffetsIndesirables('');
@@ -121,6 +123,9 @@ export function MedicationFormModal({
     setZoneId(nextZone.id);
     if (!isEditing && nextZone.id === 'frigo') {
       setFrigo(true);
+    }
+    if (!isEditing && nextZone.id === 'tableaux') {
+      setOrdonnance('Ordonnance / Tableau A');
     }
   };
 

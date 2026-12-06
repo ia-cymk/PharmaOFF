@@ -71,7 +71,8 @@ export const ZONE_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Ambre dermato', hex: '#B45309' },
   { label: 'Violet sirops', hex: '#7E22CE' },
   { label: 'Turquoise ORL', hex: '#0F766E' },
-  { label: 'Cyan frigo', hex: '#0369A1' },
+  { label: 'Cyan frigo', hex: '#0284C7' },
+  { label: 'Rouge Tableaux', hex: '#DC2626' },
   { label: 'Rubis urgence', hex: '#BE123C' },
   { label: 'Ardoise comptoir', hex: '#334155' },
 ];
@@ -327,6 +328,47 @@ function migrateMedicationFromPlacard3(med: Medication): Medication {
   };
 }
 
+function migrateFrigoMedicationTo3DFrigo(med: Medication): Medication {
+  if (!med.frigo && med.zoneId !== 'frigo') {
+    return med;
+  }
+
+  const LEGACY_FRIGO_TEXT_MAP: Record<string, string> = {
+    'Bloc Arrière-Gauche · Tiroir 1 · Insulines (Frigo)': 'Frigo (2–8 °C) · Clayette 1 · Insulines',
+    'Bloc Arrière-Gauche · Tiroir 2 · Vaccins (Frigo)': 'Frigo (2–8 °C) · Clayette 2 · Vaccins',
+  };
+
+  let nextEmplacement = LEGACY_FRIGO_TEXT_MAP[med.emplacementExact] ?? med.emplacementExact;
+  if (
+    nextEmplacement === med.emplacementExact &&
+    /bloc\s+arri[èe]re[-\s]?gauche\s*[·-]\s*tiroir\s+(\d+)/i.test(nextEmplacement)
+  ) {
+    nextEmplacement = nextEmplacement.replace(
+      /bloc\s+arri[èe]re[-\s]?gauche\s*[·-]\s*tiroir\s+(\d+)/i,
+      'Frigo (2–8 °C) · Clayette $1'
+    );
+  }
+
+  const shouldPointToFrigo =
+    !med.furniture3dId || med.furniture3dId === 'arriere-gauche' || med.furniture3dId === 'frigo';
+
+  if (!shouldPointToFrigo && nextEmplacement === med.emplacementExact) {
+    return med;
+  }
+
+  const matchedNum = normalizeText(nextEmplacement).match(/\b(?:clayette|tiroir|etagere|bac)\s+(\d+)\b/);
+  const inferredIdx = matchedNum ? parseInt(matchedNum[1], 10) : med.compartmentIndex ?? 1;
+  const clampedIdx = Math.max(1, Math.min(4, Number.isFinite(inferredIdx) ? inferredIdx : 1));
+
+  return {
+    ...med,
+    emplacementExact: nextEmplacement,
+    furniture3dId: 'frigo',
+    compartmentType: 'shelf',
+    compartmentIndex: clampedIdx,
+  };
+}
+
 export function loadPharmacyData(
   storage?: Pick<Storage, 'getItem'> | null
 ): PharmacyStateData {
@@ -354,8 +396,6 @@ export function loadPharmacyData(
 
     if (zones.length === 0) return cloneDefaultData();
 
-    const validZoneIds = new Set(zones.map((z) => z.id));
-    const fallbackZoneId = zones[0].id;
     const rawLayoutVersion =
       parsed.layout3d && typeof parsed.layout3d === 'object'
         ? (parsed.layout3d as Record<string, unknown>).version
@@ -364,6 +404,56 @@ export function loadPharmacyData(
       typeof rawLayoutVersion === 'number' ? rawLayoutVersion : 1;
     const needsV2DemoMigration = numericLayoutVersion < 2;
     const needsV3Migration = numericLayoutVersion < 3;
+    const needsV4Migration = numericLayoutVersion < 4;
+
+    // Migrate zones cleanly for v3 (Sirops) and v4 (Frigo 3D + new Tableaux zone)
+    let migratedZones = zones.map((z) => {
+      if (
+        needsV3Migration &&
+        z.id === 'sirops' &&
+        z.descriptionPhysique === 'Rayonnage bas mural à droite du comptoir, étagères profondes'
+      ) {
+        return {
+          ...z,
+          descriptionPhysique: 'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit',
+        };
+      }
+      if (needsV4Migration && z.id === 'frigo') {
+        const defaultFrigo = ZONES.find((dz) => dz.id === 'frigo');
+        if (defaultFrigo) {
+          const hasLegacyDesc =
+            z.descriptionPhysique ===
+            'Réfrigérateur vitré médical (2°C – 8°C) au fond à gauche du comptoir';
+          return {
+            ...z,
+            couleur: z.couleur === '#0369A1' ? defaultFrigo.couleur : z.couleur,
+            descriptionPhysique: hasLegacyDesc
+              ? defaultFrigo.descriptionPhysique
+              : z.descriptionPhysique,
+            etageres: hasLegacyDesc ? [...defaultFrigo.etageres] : z.etageres,
+          };
+        }
+      }
+      return z;
+    });
+
+    if (needsV4Migration && !migratedZones.some((z) => z.id === 'tableaux')) {
+      const defaultTableauxZone = ZONES.find((z) => z.id === 'tableaux');
+      if (defaultTableauxZone) {
+        const maxOrdre = migratedZones.reduce((max, z) => Math.max(max, z.ordre), 0);
+        migratedZones = [
+          ...migratedZones,
+          {
+            ...defaultTableauxZone,
+            ordre: Math.max(defaultTableauxZone.ordre, maxOrdre + 1),
+            etageres: [...defaultTableauxZone.etageres],
+          },
+        ].sort((a, b) => a.ordre - b.ordre);
+      }
+    }
+
+    const validZoneIds = new Set(migratedZones.map((z) => z.id));
+    const fallbackZoneId = migratedZones[0].id;
 
     const LEGACY_DEMO_LOCATION_MAP: Record<string, string> = {
       'Comptoir 1 · Tiroir rapide 1 · Lettre D': 'Tiroir Comptoir 1 · Module vert · Lettre D',
@@ -388,22 +478,28 @@ export function loadPharmacyData(
         if (needsV3Migration) {
           nextMed = migrateMedicationFromPlacard3(nextMed);
         }
+        if (needsV4Migration) {
+          nextMed = migrateFrigoMedicationTo3DFrigo(nextMed);
+        }
         return nextMed;
       });
 
-    // Also migrate sirops zone physical description if it still has the old pre-v3 default text
-    const migratedZones = needsV3Migration
-      ? zones.map((z) =>
-          z.id === 'sirops' &&
-          z.descriptionPhysique === 'Rayonnage bas mural à droite du comptoir, étagères profondes'
-            ? {
-                ...z,
-                descriptionPhysique:
-                  'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit',
-              }
-            : z
-        )
-      : zones;
+    // On v4 upgrade, add the default Moroccan Tableaux examples if missing while preserving all user meds
+    if (needsV4Migration && validZoneIds.has('tableaux')) {
+      const existingMedIds = new Set(medications.map((m) => m.id));
+      const defaultTableauxMeds = MEDICATIONS.filter((m) => m.zoneId === 'tableaux');
+      for (const sampleMed of defaultTableauxMeds) {
+        if (!existingMedIds.has(sampleMed.id)) {
+          medications.push({
+            ...sampleMed,
+            phraseComptoir: { ...sampleMed.phraseComptoir },
+            conseilComptoir: [...sampleMed.conseilComptoir],
+            questionsPatient: [...sampleMed.questionsPatient],
+          });
+          existingMedIds.add(sampleMed.id);
+        }
+      }
+    }
 
     return {
       pharmacyName:
