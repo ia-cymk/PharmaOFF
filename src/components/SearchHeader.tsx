@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import { Map, Moon, Pill, Search, Sun, X } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SearchHeaderProps {
   showSearchBar: boolean;
@@ -27,7 +28,7 @@ export function SearchHeader({
       <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6">
         {/* Compact single-row brand + actions */}
         <div
-          className={`flex items-center justify-between gap-4 ${
+          className={`flex items-center justify-between gap-3 ${
             showSearchBar ? 'mb-2' : ''
           }`}
         >
@@ -44,6 +45,8 @@ export function SearchHeader({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton variant="compact" />
+
             <button
               type="button"
               onClick={onOpenZones}

@@ -26,6 +26,15 @@ import { PharmacyPlanView, type PlanHighlightTarget } from './components/Pharmac
 import { SettingsPlanView } from './components/SettingsPlanView';
 import { MedicationFormModal } from './components/MedicationFormModal';
 import { ZoneFormModal } from './components/ZoneFormModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  getStoredSyncCode,
+  isCloudSyncConfigured,
+  pullPharmacyState,
+  pushPharmacyState,
+  saveStoredSyncCode,
+  subscribeToPharmacySync,
+} from './services/sync';
 
 const THEME_STORAGE_KEY = 'officinemap-theme';
 
@@ -77,11 +86,60 @@ export default function App() {
   });
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const cloudConfigured = isCloudSyncConfigured();
+  const [syncCode, setSyncCode] = useState<string>(() => getStoredSyncCode());
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
+  const skipNextPushRef = useRef(false);
 
   // Persist pharmacy data to localStorage whenever zones, medications, or name change
   useEffect(() => {
     savePharmacyData(pharmacyData);
   }, [pharmacyData]);
+
+  // Optional Cloud Sync: initial pull + realtime subscription + debounced push when online
+  useEffect(() => {
+    if (!cloudConfigured) return;
+
+    let cancelled = false;
+    const initialSync = async () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const res = await pullPharmacyState(syncCode);
+      if (cancelled) return;
+      if (res.ok && res.action === 'pulled' && res.data) {
+        skipNextPushRef.current = true;
+        setPharmacyData(res.data);
+        setSyncFeedback('Base synchronisée depuis le cloud.');
+      }
+    };
+    void initialSync();
+
+    const unsubscribe = subscribeToPharmacySync(syncCode, (remoteData) => {
+      skipNextPushRef.current = true;
+      setPharmacyData(remoteData);
+      setSyncFeedback('Mise à jour reçue depuis un autre appareil.');
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [cloudConfigured, syncCode]);
+
+  useEffect(() => {
+    if (!cloudConfigured) return;
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false;
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const timer = window.setTimeout(() => {
+      void pushPharmacyState(pharmacyData, syncCode);
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+  }, [cloudConfigured, pharmacyData, syncCode]);
 
   // Sync Tailwind v4 dark class on <html>
   useEffect(() => {
@@ -565,6 +623,25 @@ export default function App() {
             zones={sortedZones}
             medications={medications}
             countsByZone={countsByZone}
+            syncCode={syncCode}
+            isCloudConfigured={cloudConfigured}
+            isSyncing={isSyncing}
+            syncFeedback={syncFeedback}
+            onUpdateSyncCode={(nextCode) => {
+              const normalized = saveStoredSyncCode(nextCode);
+              setSyncCode(normalized);
+              setSyncFeedback(`Code officine défini : ${normalized}`);
+            }}
+            onSyncNow={async () => {
+              setIsSyncing(true);
+              const res = await pushPharmacyState(pharmacyData, syncCode);
+              setIsSyncing(false);
+              setSyncFeedback(
+                res.ok
+                  ? 'Synchronisation réussie avec le cloud.'
+                  : res.error
+              );
+            }}
             onUpdatePharmacyName={(nextName) =>
               setPharmacyData((curr) => ({ ...curr, pharmacyName: nextName }))
             }
@@ -583,6 +660,9 @@ export default function App() {
           />
         </main>
       )}
+
+      {/* Offline status indicator */}
+      <OfflineIndicator />
 
       {/* Floating '+' Quick-Add Button */}
       {activeTab !== 'settings' && (

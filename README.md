@@ -1,67 +1,90 @@
 # OfficineMap
 
-Application web mobile-first conçue pour les stagiaires en pharmacie d’officine au Maroc.  
-**Objectif :** retrouver en moins de 3 secondes l’emplacement exact d’un médicament dans l’officine et afficher l’essentiel des conseils à donner au patient au comptoir.
+Application web mobile-first (**PWA installable**) conçue pour les stagiaires en pharmacie d’officine au Maroc.  
+**Objectif :** retrouver en moins de 3 secondes l’emplacement exact d’un médicament dans l’officine et afficher quoi dire au patient au comptoir, même hors connexion.
 
-## Fonctionnalités
+---
 
-- **Recherche instantanée et tolérante aux fautes** : recherche par nom commercial, DCI (molécule), classe thérapeutique ou forme galénique, avec tolérance aux fautes de frappe et phonétiques courantes (ex. `ogmantin` → *Augmentin*, `colire` → *Tobrex / Maxidrol*).
-- **Filtres rapides par zone** : accès direct en un toucher aux zones de l’officine (*Tous*, *Général A-Z*, *ATB*, *Pommades*, *Sirops*, *Collyres*, *Frigo*).
-- **Fiches comptoir & vigilance** : chaque médicament affiche son emplacement exact, ses règles particulières (ordonnance, chaîne du froid…), les points clés à dire au patient et les questions réflexes avant délivrance.
-- **Règles de secours (« Où chercher par défaut ? »)** : lorsqu’un médicament n’est pas encore dans la base, un panneau de secours permet de sélectionner sa catégorie pour obtenir immédiatement la zone, la règle de classement et la lettre à vérifier.
-- **Plan des zones** : vue récapitulative des emplacements physiques, règles de classement et étagères/tiroirs de l’officine.
-- **Ergonomie une main & double thème** : gros boutons tactiles, mode clair haute lisibilité sous néons et mode sombre pour les gardes de nuit.
+## Fonctionnalités principales
 
-## Personnaliser les données de votre officine
+- **Recherche instantanée et tolérante aux fautes** : recherche floue sur nom commercial, DCI, classe thérapeutique et forme galénique (`ogmantin` → *Augmentin*, `colire` → *Tobrex / Maxidrol*).
+- **Fiches comptoir & Conseil Comptoir** : posologie, moment de prise, frigo, grossesse, ordonnance/Tableau A, phrase type en français / darija, équivalents même DCI et 9 protocoles sans ordonnance.
+- **Plan interactif de la pharmacie** : grille visuelle des meubles/étagères avec bouton **« Voir sur le plan »** qui met en surbrillance la zone et le niveau exact.
+- **Ajout rapide `+` & Import/Export `.json`** : ajout sur le terrain en 10 secondes, édition/suppression directe, export/import `.json` (Fusionner ou Remplacer) et sauvegarde locale `localStorage`.
+- **PWA prête pour le comptoir** : installable sur l’écran d’accueil (Android & iPhone), mode plein écran (`standalone`) et cache hors ligne automatique si le Wi-Fi coupe.
+- **Synchronisation Cloud optionnelle (Supabase)** : synchronise automatiquement vos zones et médicaments entre PC et téléphone, avec repli transparent sur `localStorage` si aucune clé n’est configurée.
 
-Toutes les zones et les médicaments de démonstration (6 zones, 15 spécialités courantes au Maroc) sont centralisés dans :
+---
 
-```text
-src/data/pharmacyData.ts
+## Déployer gratuitement sur Vercel en 2 minutes
+
+Le projet détecte automatiquement Vercel (`process.env.VERCEL`) et sert l’application à la racine `/` avec HTTPS (indispensable pour installer la PWA sur smartphone).
+
+1. **Poussez le code sur GitHub** (dépôt public ou privé).
+2. Créez ou ouvrez votre compte gratuit sur **[vercel.com](https://vercel.com)** (connexion via GitHub).
+3. Cliquez sur **Add New… → Project**, sélectionnez votre dépôt GitHub et cliquez sur **Import**.
+4. Vérifiez que Vercel détecte automatiquement :
+   - **Framework Preset :** `Vite`
+   - **Build Command :** `npm run build`
+   - **Output Directory :** `dist`
+5. *(Optionnel — uniquement si vous activez la synchro Cloud)* Dans **Environment Variables**, ajoutez :
+   - `VITE_SUPABASE_URL`
+   - `VITE_SUPABASE_ANON_KEY`
+   - `VITE_SYNC_PHARMACY_ID` (ex. `pharmacie-atlas`)
+6. Cliquez sur **Deploy**. En ~45 secondes, votre lien `https://votre-projet.vercel.app` est en ligne !
+
+### Installer sur smartphone juste après le déploiement
+- **Sur Android (Chrome)** : ouvrez l’URL Vercel, puis appuyez sur le bouton **Installer** dans l’en-tête (ou **Menu ⋮ → Ajouter à l’écran d’accueil**).
+- **Sur iPhone / iPad (Safari)** : ouvrez l’URL Vercel dans Safari, appuyez sur **Partager** puis sur **« Sur l’écran d’accueil »**.
+
+---
+
+## Activer la synchronisation Cloud Supabase (optionnel)
+
+Si vous souhaitez partager la même base entre votre PC et votre téléphone :
+
+1. Créez un projet gratuit sur **[supabase.com](https://supabase.com)**.
+2. Dans **SQL Editor**, exécutez :
+
+```sql
+create table if not exists public.officine_databases (
+  id text primary key,
+  payload jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.officine_databases enable row level security;
+
+-- Politique simple par code officine partagé
+create policy "Lecture et écriture officine_databases"
+  on public.officine_databases
+  for all
+  using (true)
+  with check (true);
 ```
 
-Modifiez les tableaux `ZONES` et `MEDICATIONS` pour adapter les rayonnages, tiroirs et consignes internes à votre pharmacie.
+3. Dans **Settings → API**, copiez `Project URL` (`VITE_SUPABASE_URL`) et `anon public` (`VITE_SUPABASE_ANON_KEY`) dans votre fichier `.env` local ou dans les variables d’environnement Vercel.
+4. Dans l’onglet **Paramètres** de l’appli, vérifiez que le **Code Officine partagé** est identique sur votre PC et votre téléphone.
 
-## Stack technique
+> **Sans configuration Supabase**, l’application fonctionne immédiatement à 100 % grâce au stockage local `localStorage` et à l’export/import `.json`.
 
-- **React 19** + **TypeScript** + **Vite**
-- **Tailwind CSS v4**
-- **lucide-react**
+---
 
-## Démarrage rapide
+## Commandes de développement
 
 ```bash
 # Installer les dépendances
-npm install
+npm install --legacy-peer-deps
 
-# Lancer le serveur de développement (port 3000)
+# Lancer en local (port 3000)
 npm run dev
 
 # Vérifier les types TypeScript
 npm run lint
 
-# Construire la version de production
+# Construire la version production + Service Worker PWA
 npm run build
 
-# Lancer les tests unitaires du moteur de recherche
-npx tsx --test src/utils/fuzzySearch.test.ts
-```
-
-## Structure du projet
-
-```text
-src/
-├── App.tsx                       # État principal, raccourcis clavier (/ et Échap) et mise en page responsive
-├── data/
-│   └── pharmacyData.ts           # Modèles Zone & Medication + données de démonstration
-├── utils/
-│   ├── fuzzySearch.ts            # Moteur de recherche tolérant aux fautes et aide alphabétique
-│   └── fuzzySearch.test.ts       # Tests unitaires (node:test)
-└── components/
-    ├── SearchHeader.tsx          # Barre de recherche fixe, bouton d’effacement, Plan des zones et thème
-    ├── QuickFilters.tsx          # Filtres horizontaux par zone
-    ├── MedicationCard.tsx        # Carte résultat haute visibilité (Zone + Emplacement + DCI)
-    ├── MedicationDetail.tsx      # Panneau latéral (desktop) et bottom sheet (mobile) de conseil comptoir
-    ├── FallbackRules.tsx         # Bloc « Où chercher par défaut ? »
-    └── ZonesModal.tsx            # Vue complète du plan des zones
+# Lancer les tests unitaires
+npx tsx --test src/utils/fuzzySearch.test.ts src/utils/pharmacyStorage.test.ts src/services/sync.test.ts
 ```

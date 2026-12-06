@@ -3,24 +3,34 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  Cloud,
   Copy,
   Download,
   Edit3,
   FileJson,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Smartphone,
   Trash2,
   Upload,
 } from 'lucide-react';
 import type { Medication, Zone } from '../data/pharmacyData';
 import type { ImportStats, PharmacyStateData } from '../utils/pharmacyStorage';
 import { exportPharmacyJson } from '../utils/pharmacyStorage';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsPlanViewProps {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
   countsByZone: Record<string, number>;
+  syncCode: string;
+  isCloudConfigured: boolean;
+  isSyncing: boolean;
+  syncFeedback: string | null;
+  onUpdateSyncCode: (nextCode: string) => void;
+  onSyncNow: () => void;
   onUpdatePharmacyName: (name: string) => void;
   onImportJson: (
     rawJson: string,
@@ -38,6 +48,12 @@ export function SettingsPlanView({
   zones,
   medications,
   countsByZone,
+  syncCode,
+  isCloudConfigured,
+  isSyncing,
+  syncFeedback,
+  onUpdateSyncCode,
+  onSyncNow,
   onUpdatePharmacyName,
   onImportJson,
   onCreateZone,
@@ -48,6 +64,8 @@ export function SettingsPlanView({
 }: SettingsPlanViewProps) {
   const [nameDraft, setNameDraft] = useState(pharmacyName);
   const [nameSaved, setNameSaved] = useState(false);
+  const [syncCodeDraft, setSyncCodeDraft] = useState(syncCode);
+  const [syncCodeSaved, setSyncCodeSaved] = useState(false);
 
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [pasteJson, setPasteJson] = useState('');
@@ -183,7 +201,7 @@ export function SettingsPlanView({
             value={nameDraft}
             onChange={(e) => setNameDraft(e.target.value)}
             placeholder="Ex : Pharmacie Ibn Sina"
-            className="h-11 flex-1 rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-950 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-950 focus:border-[#047857] focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
           <button
             type="button"
@@ -201,6 +219,104 @@ export function SettingsPlanView({
           </button>
         </div>
       </section>
+
+      {/* 1b. PWA Install & Cloud Sync */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        {/* PWA Installation */}
+        <section
+          aria-label="Installation application smartphone PWA"
+          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
+        >
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <Smartphone
+                className="h-4 w-4 text-[#047857] dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
+                Application mobile (Hors ligne)
+              </h2>
+            </div>
+            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Ajoutez OfficineMap sur l’écran d’accueil pour l’ouvrir en plein écran sans
+              barre de navigateur et consulter vos fiches même si le Wi-Fi coupe.
+            </p>
+          </div>
+          <div className="mt-4">
+            <PWAInstallButton variant="card" />
+          </div>
+        </section>
+
+        {/* Cloud Sync */}
+        <section
+          aria-label="Synchronisation Cloud PC et téléphone"
+          className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
+        >
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Cloud
+                className="h-4 w-4 text-[#047857] dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
+                Synchronisation Cloud (PC ↔ Téléphone)
+              </h2>
+            </div>
+            <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
+              {isCloudConfigured ? 'Supabase actif' : 'Mode local'}
+            </span>
+          </div>
+
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {isCloudConfigured
+              ? 'Synchronisation automatique activée avec le même Code Officine sur PC et smartphone.'
+              : 'Clés Supabase non configurées : sauvegarde instantanée sur localStorage active sans blocage.'}
+          </p>
+
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              aria-label="Code Officine partagé"
+              value={syncCodeDraft}
+              onChange={(e) => setSyncCodeDraft(e.target.value)}
+              placeholder="mon-officine"
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-950 focus:border-[#047857] focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateSyncCode(syncCodeDraft);
+                setSyncCodeSaved(true);
+                setTimeout(() => setSyncCodeSaved(false), 1800);
+              }}
+              className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              {syncCodeSaved ? 'Code appliqué' : 'Appliquer le code'}
+            </button>
+          </div>
+
+          {isCloudConfigured && (
+            <button
+              type="button"
+              disabled={isSyncing}
+              onClick={onSyncNow}
+              className="mt-2.5 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isSyncing ? 'Synchronisation…' : 'Synchroniser maintenant'}</span>
+            </button>
+          )}
+
+          {syncFeedback && (
+            <p className="mt-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+              {syncFeedback}
+            </p>
+          )}
+        </section>
+      </div>
 
       {/* 2. Export & Import JSON */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
