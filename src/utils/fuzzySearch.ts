@@ -235,3 +235,19 @@ export function getAlphabeticalGuidance(zone: Zone, query: string): string {
   }
   return `Classement alphabétique : cherchez directement à la lettre « ${initial} »`;
 }
+
+/**
+ * Returns other medications in the database that share the exact same DCI (active ingredient).
+ */
+export function findSameDciEquivalents(
+  medications: Medication[],
+  target: Medication
+): Medication[] {
+  const targetDci = normalizeText(target.dci);
+  if (!targetDci) return [];
+
+  return medications.filter(
+    (med) => med.id !== target.id && normalizeText(med.dci) === targetDci
+  );
+}
+

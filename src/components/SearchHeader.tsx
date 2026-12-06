@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import { Map, Moon, Pill, Search, Sun, X } from 'lucide-react';
 
 interface SearchHeaderProps {
+  showSearchBar: boolean;
   query: string;
   onQueryChange: (value: string) => void;
   onClear: () => void;
@@ -12,6 +13,7 @@ interface SearchHeaderProps {
 }
 
 export function SearchHeader({
+  showSearchBar,
   query,
   onQueryChange,
   onClear,
@@ -22,9 +24,13 @@ export function SearchHeader({
 }: SearchHeaderProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95">
-      <div className="mx-auto max-w-6xl px-4 pb-3 pt-2.5 sm:px-6">
+      <div className="mx-auto max-w-6xl px-4 py-2 sm:px-6">
         {/* Compact single-row brand + actions */}
-        <div className="mb-2.5 flex items-center justify-between gap-4">
+        <div
+          className={`flex items-center justify-between gap-4 ${
+            showSearchBar ? 'mb-2' : ''
+          }`}
+        >
           <div className="flex items-center gap-2.5 shrink-0">
             <span
               aria-hidden="true"
@@ -64,38 +70,40 @@ export function SearchHeader({
         </div>
 
         {/* Fast-focus high-contrast search bar with large clear button */}
-        <div className="relative flex items-center">
-          <label htmlFor="medication-search" className="sr-only">
-            Rechercher un médicament, une DCI, une classe thérapeutique ou une forme
-          </label>
-          <Search
-            className="pointer-events-none absolute left-3.5 h-5 w-5 text-slate-500 dark:text-slate-400"
-            aria-hidden="true"
-          />
-          <input
-            ref={inputRef}
-            id="medication-search"
-            type="search"
-            inputMode="search"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            value={query}
-            onChange={(e) => onQueryChange(e.target.value)}
-            placeholder="Nom, DCI, classe ou forme (ex : Augmentin, paracétamol, sirop)…"
-            className="h-12 w-full rounded-2xl border-2 border-slate-300 bg-white pl-11 pr-14 text-base font-medium text-slate-950 placeholder:text-slate-500 transition-colors focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-emerald-400 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {query.length > 0 && (
-            <button
-              type="button"
-              onClick={onClear}
-              aria-label="Effacer la recherche"
-              className="absolute right-1.5 inline-flex h-11 min-w-[44px] items-center justify-center rounded-xl bg-slate-900 text-white transition-transform hover:bg-slate-800 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
-            >
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
-          )}
-        </div>
+        {showSearchBar && (
+          <div className="relative flex items-center">
+            <label htmlFor="medication-search" className="sr-only">
+              Rechercher un médicament, une DCI, une classe thérapeutique ou une forme
+            </label>
+            <Search
+              className="pointer-events-none absolute left-3.5 h-5 w-5 text-slate-500 dark:text-slate-400"
+              aria-hidden="true"
+            />
+            <input
+              ref={inputRef}
+              id="medication-search"
+              type="search"
+              inputMode="search"
+              autoComplete="off"
+              autoCorrect="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => onQueryChange(e.target.value)}
+              placeholder="Nom, DCI, classe ou forme (ex : Augmentin, paracétamol, sirop)…"
+              className="h-11 w-full rounded-2xl border-2 border-slate-300 bg-white pl-11 pr-14 text-base font-medium text-slate-950 placeholder:text-slate-500 transition-colors focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-emerald-400 [&::-webkit-search-cancel-button]:hidden"
+            />
+            {query.length > 0 && (
+              <button
+                type="button"
+                onClick={onClear}
+                aria-label="Effacer la recherche"
+                className="absolute right-1 inline-flex h-10 min-w-[44px] items-center justify-center rounded-xl bg-slate-900 text-white transition-transform hover:bg-slate-800 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </header>
   );

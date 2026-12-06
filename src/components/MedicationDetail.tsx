@@ -1,28 +1,72 @@
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  Baby,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  FileCheck2,
+  GitCompareArrows,
   HelpCircle,
   MapPin,
+  MessageSquareQuote,
   MessageSquareText,
   ShieldAlert,
   Snowflake,
+  Thermometer,
+  Utensils,
   X,
 } from 'lucide-react';
-import type { Medication, Zone } from '../data/pharmacyData';
+import {
+  MEDICATIONS,
+  ZONES_BY_ID,
+  type Medication,
+  type StatutGrossesse,
+  type Zone,
+} from '../data/pharmacyData';
+import { findSameDciEquivalents } from '../utils/fuzzySearch';
 
 interface MedicationDetailContentProps {
   medication: Medication;
   zone: Zone;
+  onSelectMedication?: (medication: Medication) => void;
   onClose?: () => void;
   showCloseButton?: boolean;
+}
+
+function getPregnancyTone(status: StatutGrossesse): string {
+  switch (status) {
+    case 'Autorisé':
+      return 'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-100';
+    case 'Prudence':
+      return 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100';
+    case 'Contre-indiqué':
+      return 'border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-100';
+  }
 }
 
 export function MedicationDetailContent({
   medication,
   zone,
+  onSelectMedication,
   onClose,
   showCloseButton = false,
 }: MedicationDetailContentProps) {
-  const isColdChain = zone.id === 'frigo';
+  const [showEquivalents, setShowEquivalents] = useState(false);
+
+  // Reset equivalents toggle when switching medication
+  useEffect(() => {
+    setShowEquivalents(false);
+  }, [medication.id]);
+
+  const equivalents = useMemo(
+    () => findSameDciEquivalents(MEDICATIONS, medication),
+    [medication]
+  );
+
+  const isColdChain = medication.frigo || zone.id === 'frigo';
+  const requiresPrescription = medication.ordonnance !== 'Conseil / Libre';
 
   return (
     <div className="flex flex-col">
@@ -83,6 +127,92 @@ export function MedicationDetailContent({
           </p>
         </div>
 
+        {/* 4 Quick Visual Alert Tiles */}
+        <div
+          aria-label="Alertes rapides de délivrance"
+          className="grid grid-cols-2 gap-2"
+        >
+          {/* Moment de prise */}
+          <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+            {medication.momentPrise === 'Pendant repas' ? (
+              <Utensils
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-700 dark:text-slate-300"
+                aria-hidden="true"
+              />
+            ) : (
+              <Clock
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-700 dark:text-slate-300"
+                aria-hidden="true"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                Moment de prise
+              </p>
+              <p className="text-xs font-extrabold text-slate-950 dark:text-white">
+                {medication.momentPrise}
+              </p>
+            </div>
+          </div>
+
+          {/* Conservation / Frigo */}
+          <div
+            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${
+              isColdChain
+                ? 'border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-100'
+                : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100'
+            }`}
+          >
+            {isColdChain ? (
+              <Snowflake
+                className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300"
+                aria-hidden="true"
+              />
+            ) : (
+              <Thermometer
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-400"
+                aria-hidden="true"
+              />
+            )}
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold opacity-75">Conservation</p>
+              <p className="text-xs font-extrabold">
+                {isColdChain ? 'Frigo (2°C – 8°C)' : 'Temp. ambiante'}
+              </p>
+            </div>
+          </div>
+
+          {/* Grossesse */}
+          <div
+            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${getPregnancyTone(
+              medication.grossesse
+            )}`}
+          >
+            <Baby className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold opacity-80">Grossesse</p>
+              <p className="text-xs font-extrabold">{medication.grossesse}</p>
+            </div>
+          </div>
+
+          {/* Ordonnance / Tableau A */}
+          <div
+            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${
+              requiresPrescription
+                ? 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-100'
+            }`}
+          >
+            <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold opacity-80">Délivrance</p>
+              <p className="text-xs font-extrabold leading-tight">
+                {medication.ordonnance}
+              </p>
+            </div>
+          </div>
+        </div>
+
         {/* Special rule */}
         {medication.regleParticuliere && (
           <div
@@ -93,7 +223,10 @@ export function MedicationDetailContent({
             }`}
           >
             {isColdChain ? (
-              <Snowflake className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" aria-hidden="true" />
+              <Snowflake
+                className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300"
+                aria-hidden="true"
+              />
             ) : (
               <AlertTriangle
                 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300"
@@ -104,30 +237,169 @@ export function MedicationDetailContent({
           </div>
         )}
 
-        {/* Quoi dire au patient au comptoir */}
-        <section aria-label="Quoi dire au patient au comptoir">
+        {/* Quoi dire au patient */}
+        <section aria-label="Quoi dire au patient">
           <div className="mb-2.5 flex items-center gap-2">
             <MessageSquareText
               className="h-4 w-4 text-[#047857] dark:text-emerald-400"
               aria-hidden="true"
             />
             <h3 className="text-sm font-extrabold text-slate-950 dark:text-white">
-              Quoi dire au patient au comptoir
+              Quoi dire au patient
             </h3>
           </div>
-          <ol className="space-y-2.5">
-            {medication.conseilComptoir.map((point, index) => (
-              <li
-                key={point}
-                className="flex items-start gap-3 text-sm leading-relaxed text-slate-800 dark:text-slate-200"
-              >
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-100 font-mono text-xs font-bold text-emerald-900 tabular-nums dark:bg-emerald-950 dark:text-emerald-300">
-                  {index + 1}
+
+          <ul className="space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+            <li className="flex items-start gap-2.5">
+              <span
+                aria-hidden="true"
+                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#047857] dark:bg-emerald-400"
+              />
+              <div>
+                <span className="font-bold text-slate-950 dark:text-white">
+                  Posologie usuelle :{' '}
                 </span>
-                <span>{point}</span>
-              </li>
-            ))}
-          </ol>
+                <span>{medication.posologie}</span>
+              </div>
+            </li>
+
+            <li className="flex items-start gap-2.5">
+              <span
+                aria-hidden="true"
+                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#047857] dark:bg-emerald-400"
+              />
+              <div>
+                <span className="font-bold text-slate-950 dark:text-white">
+                  Durée & règles de prise :{' '}
+                </span>
+                <span>{medication.dureeEtRegles}</span>
+              </div>
+            </li>
+
+            <li className="flex items-start gap-2.5">
+              <span
+                aria-hidden="true"
+                className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#047857] dark:bg-emerald-400"
+              />
+              <div>
+                <span className="font-bold text-slate-950 dark:text-white">
+                  Effets indésirables fréquents :{' '}
+                </span>
+                <span>{medication.effetsIndesirables}</span>
+              </div>
+            </li>
+          </ul>
+
+          {/* Phrase type au comptoir (FR / Darija) */}
+          <div className="mt-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900/70 dark:bg-emerald-950/30">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-300">
+              <MessageSquareQuote className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Phrase type au comptoir (FR / Darija)</span>
+            </div>
+            <div className="space-y-2 text-sm leading-snug">
+              <div className="grid grid-cols-[46px_1fr] items-baseline gap-x-2">
+                <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  FR
+                </span>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  {medication.phraseComptoir.fr}
+                </p>
+              </div>
+              <div className="grid grid-cols-[46px_1fr] items-baseline gap-x-2 border-t border-emerald-200/80 pt-2 dark:border-emerald-900/70">
+                <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                  Darija
+                </span>
+                <p className="font-medium text-slate-900 dark:text-slate-100">
+                  {medication.phraseComptoir.darija}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Médicaments équivalents / Même DCI */}
+        <section
+          aria-label="Médicaments équivalents même DCI"
+          className="border-t border-slate-100 pt-4 dark:border-slate-800"
+        >
+          <button
+            type="button"
+            aria-expanded={showEquivalents}
+            onClick={() => setShowEquivalents((prev) => !prev)}
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-[13px] font-bold text-slate-900 transition-colors hover:bg-slate-100 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] sm:text-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-white dark:hover:bg-slate-800"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <GitCompareArrows
+                className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap">Médicaments équivalents / Même DCI</span>
+              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+                ({equivalents.length})
+              </span>
+            </span>
+            {showEquivalents ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" />
+            )}
+          </button>
+
+          {showEquivalents && (
+            <div className="mt-2.5 space-y-2">
+              {equivalents.length === 0 ? (
+                <p className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                  Aucun autre équivalent contenant{' '}
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    {medication.dci}
+                  </span>{' '}
+                  n’est enregistré dans cette base de démonstration. Cherchez cette DCI
+                  dans le logiciel de l’officine en cas de rupture.
+                </p>
+              ) : (
+                equivalents.map((eq) => {
+                  const eqZone = ZONES_BY_ID[eq.zoneId];
+                  return (
+                    <button
+                      key={eq.id}
+                      type="button"
+                      onClick={() => onSelectMedication?.(eq)}
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/80"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-sm font-extrabold text-slate-950 dark:text-white">
+                            {eq.nomCommercial}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-slate-600 tabular-nums dark:text-slate-400">
+                            {eq.dosage}
+                          </span>
+                        </div>
+                        {eqZone && (
+                          <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                            <span
+                              className="mr-1.5 inline-block h-2 w-2 rounded-xs align-middle"
+                              style={{ backgroundColor: eqZone.couleur }}
+                              aria-hidden="true"
+                            />
+                            <span className="font-semibold">{eqZone.nom}</span>
+                            <span className="mx-1.5" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="font-mono">{eq.emplacementExact}</span>
+                          </p>
+                        )}
+                      </div>
+                      <ArrowRight
+                        className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
         </section>
 
         {/* Questions réflexes */}
@@ -188,13 +460,17 @@ export function MedicationDetailContent({
 interface MobileMedicationSheetProps {
   medication: Medication | null;
   zone: Zone | null;
+  onSelectMedication?: (medication: Medication) => void;
   onClose: () => void;
+  showOnDesktop?: boolean;
 }
 
 export function MobileMedicationSheet({
   medication,
   zone,
+  onSelectMedication,
   onClose,
+  showOnDesktop = false,
 }: MobileMedicationSheetProps) {
   if (!medication || !zone) return null;
 
@@ -203,7 +479,9 @@ export function MobileMedicationSheet({
       role="dialog"
       aria-modal="true"
       aria-label={`Fiche comptoir : ${medication.nomCommercial}`}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs lg:hidden"
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4 ${
+        showOnDesktop ? '' : 'lg:hidden'
+      }`}
     >
       <button
         type="button"
@@ -212,9 +490,9 @@ export function MobileMedicationSheet({
         className="absolute inset-0 cursor-default"
       />
 
-      <div className="relative z-10 flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B]">
-        {/* Grab handle */}
-        <div className="flex justify-center bg-white py-2.5 dark:bg-[#131C2B]">
+      <div className="relative z-10 flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B] sm:rounded-3xl">
+        {/* Grab handle on mobile */}
+        <div className="flex justify-center bg-white py-2.5 dark:bg-[#131C2B] sm:hidden">
           <div className="h-1.5 w-11 rounded-full bg-slate-300 dark:bg-slate-700" />
         </div>
 
@@ -223,6 +501,7 @@ export function MobileMedicationSheet({
           <MedicationDetailContent
             medication={medication}
             zone={zone}
+            onSelectMedication={onSelectMedication}
             onClose={onClose}
             showCloseButton
           />
