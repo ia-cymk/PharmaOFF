@@ -216,5 +216,84 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       assert.equal(parsed.data.layout3d?.placardsShelves, 6);
     }
   });
+
+  it('migrates legacy v2 localStorage placard-3 units and products to Placard 2-Droite (Face Droite)', () => {
+    const legacyState = cloneDefaultData();
+    const legacyV2Payload = {
+      version: 1,
+      pharmacyName: legacyState.pharmacyName,
+      zones: legacyState.zones.map((z) =>
+        z.id === 'sirops'
+          ? {
+              ...z,
+              descriptionPhysique:
+                'Rayonnage bas mural à droite du comptoir, étagères profondes',
+            }
+          : z
+      ),
+      medications: legacyState.medications.map((m) =>
+        m.zoneId === 'sirops'
+          ? {
+              ...m,
+              furniture3dId: 'placard-3',
+              emplacementExact: m.emplacementExact.replace(
+                'Placard 2-Droite (Face Droite)',
+                'Placard 3'
+              ),
+            }
+          : m
+      ),
+      layout3d: {
+        version: 2,
+        parapharmacieDrawers: 5,
+        placardsShelves: 7,
+        units: [
+          ...legacyState.layout3d.units.filter((u) => u.id !== 'placard-2-droite-face-droite'),
+          {
+            id: 'placard-3',
+            name: 'Placard 3',
+            shortLabel: 'Placard 3',
+            type: 'aisle_cabinet',
+            aisle: 'allee-3',
+            zoneId: 'sirops',
+            sortingRule: 'Sirops A-Z',
+            position: { x: 3.4, y: 0, z: -3.15 },
+            rotationY: -Math.PI / 2,
+            dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
+            shelvesCount: 7,
+            drawersCount: 0,
+          },
+        ],
+      },
+    };
+
+    const storage = createMemoryStorage({
+      [PHARMACY_STORAGE_KEY]: JSON.stringify(legacyV2Payload),
+    });
+
+    const migrated = loadPharmacyData(storage);
+    assert.equal(migrated.layout3d.version, 3);
+    assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
+
+    const rightFace = migrated.layout3d.units.find(
+      (u) => u.id === 'placard-2-droite-face-droite'
+    );
+    assert.ok(rightFace);
+    assert.equal(rightFace.name, 'Placard 2-Droite (Face Droite)');
+    assert.equal(rightFace.visualColor, '#047857');
+
+    const siropsMeds = migrated.medications.filter((m) => m.zoneId === 'sirops');
+    assert.ok(siropsMeds.length >= 5);
+    for (const med of siropsMeds) {
+      assert.equal(med.furniture3dId, 'placard-2-droite-face-droite');
+      assert.ok(med.emplacementExact.includes('Placard 2-Droite (Face Droite)'));
+    }
+
+    const siropsZone = migrated.zones.find((z) => z.id === 'sirops')!;
+    assert.equal(
+      siropsZone.descriptionPhysique,
+      'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit'
+    );
+  });
 });
 

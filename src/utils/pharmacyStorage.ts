@@ -310,6 +310,23 @@ function sanitizeMedication(
   };
 }
 
+function migrateMedicationFromPlacard3(med: Medication): Medication {
+  const hasLegacyId = med.furniture3dId === 'placard-3';
+  const hasLegacyText = /\bplacard\s*3\b/i.test(med.emplacementExact);
+
+  if (!hasLegacyId && !hasLegacyText) {
+    return med;
+  }
+
+  return {
+    ...med,
+    furniture3dId: hasLegacyId ? 'placard-2-droite-face-droite' : med.furniture3dId,
+    emplacementExact: hasLegacyText
+      ? med.emplacementExact.replace(/\bplacard\s*3\b/gi, 'Placard 2-Droite (Face Droite)')
+      : med.emplacementExact,
+  };
+}
+
 export function loadPharmacyData(
   storage?: Pick<Storage, 'getItem'> | null
 ): PharmacyStateData {
@@ -343,7 +360,10 @@ export function loadPharmacyData(
       parsed.layout3d && typeof parsed.layout3d === 'object'
         ? (parsed.layout3d as Record<string, unknown>).version
         : undefined;
-    const needsV2DemoMigration = rawLayoutVersion !== 2;
+    const numericLayoutVersion =
+      typeof rawLayoutVersion === 'number' ? rawLayoutVersion : 1;
+    const needsV2DemoMigration = numericLayoutVersion < 2;
+    const needsV3Migration = numericLayoutVersion < 3;
 
     const LEGACY_DEMO_LOCATION_MAP: Record<string, string> = {
       'Comptoir 1 · Tiroir rapide 1 · Lettre D': 'Tiroir Comptoir 1 · Module vert · Lettre D',
@@ -358,22 +378,39 @@ export function loadPharmacyData(
       .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
       .filter((m): m is Medication => m !== null)
       .map((m) => {
-        const nextZone = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
-        if (needsV2DemoMigration && LEGACY_DEMO_LOCATION_MAP[nextZone.emplacementExact]) {
-          return {
-            ...nextZone,
-            emplacementExact: LEGACY_DEMO_LOCATION_MAP[nextZone.emplacementExact],
+        let nextMed = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
+        if (needsV2DemoMigration && LEGACY_DEMO_LOCATION_MAP[nextMed.emplacementExact]) {
+          nextMed = {
+            ...nextMed,
+            emplacementExact: LEGACY_DEMO_LOCATION_MAP[nextMed.emplacementExact],
           };
         }
-        return nextZone;
+        if (needsV3Migration) {
+          nextMed = migrateMedicationFromPlacard3(nextMed);
+        }
+        return nextMed;
       });
+
+    // Also migrate sirops zone physical description if it still has the old pre-v3 default text
+    const migratedZones = needsV3Migration
+      ? zones.map((z) =>
+          z.id === 'sirops' &&
+          z.descriptionPhysique === 'Rayonnage bas mural à droite du comptoir, étagères profondes'
+            ? {
+                ...z,
+                descriptionPhysique:
+                  'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit',
+              }
+            : z
+        )
+      : zones;
 
     return {
       pharmacyName:
         typeof parsed.pharmacyName === 'string' && parsed.pharmacyName.trim()
           ? parsed.pharmacyName.trim()
           : 'Mon Officine',
-      zones,
+      zones: migratedZones,
       medications,
       layout3d: sanitizePharmacy3DLayout(parsed.layout3d, validZoneIds),
     };
@@ -465,6 +502,7 @@ export function parseAndValidatePharmacyImport(
     ? (obj.medications as unknown[])
         .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
         .filter((m): m is Medication => m !== null)
+        .map((m) => migrateMedicationFromPlacard3(m))
     : [];
 
   if (zones.length === 0 && medications.length === 0) {
@@ -512,9 +550,10 @@ export function mergePharmacyData(
     const validZoneIds = new Set(nextZones.map((z) => z.id));
     const fallbackZoneId = nextZones[0]?.id ?? 'general-az';
 
-    const nextMeds = incoming.medications.map((m) =>
-      validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }
-    );
+    const nextMeds = incoming.medications.map((m) => {
+      const normalized = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
+      return migrateMedicationFromPlacard3(normalized);
+    });
 
     return {
       pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
@@ -556,9 +595,9 @@ export function mergePharmacyData(
   let medsUpdated = 0;
 
   for (const m of incoming.medications) {
-    const normalizedMed = validZoneIds.has(m.zoneId)
-      ? m
-      : { ...m, zoneId: fallbackZoneId };
+    const normalizedMed = migrateMedicationFromPlacard3(
+      validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }
+    );
     if (medMap.has(normalizedMed.id)) {
       medsUpdated += 1;
     } else {

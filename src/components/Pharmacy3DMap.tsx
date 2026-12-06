@@ -117,8 +117,8 @@ function computeCompartmentFocusView(
 
   if (unit.type === 'aisle_cabinet') {
     // Keep camera comfortably inside the aisle corridor facing the target shelf
-    const minX = unit.aisle === 'allee-1' ? -3.55 : unit.aisle === 'allee-2' ? -0.55 : 1.15;
-    const maxX = unit.aisle === 'allee-1' ? -2.45 : unit.aisle === 'allee-2' ? 0.55 : 2.75;
+    const minX = unit.aisle === 'allee-1' ? -3.55 : unit.aisle === 'allee-2' ? -0.55 : 2.65;
+    const maxX = unit.aisle === 'allee-1' ? -2.45 : unit.aisle === 'allee-2' ? 0.55 : 3.95;
     const desiredX = tx + fx * Math.max(1.25, dist * 0.78);
     const camX = Math.max(minX, Math.min(maxX, desiredX));
     return {

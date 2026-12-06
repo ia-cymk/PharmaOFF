@@ -6,11 +6,13 @@ import {
   applyLayoutStructureParams,
   cloneDefault3DLayout,
   formatFull3DLocation,
+  getCameraViewForUnit,
   getFocusedUnitIds,
+  getUnitZoneColor,
   resolveMedication3DLocation,
   sanitizePharmacy3DLayout,
 } from './pharmacy3dLayout.ts';
-import { MEDICATIONS } from './pharmacyData.ts';
+import { MEDICATIONS, ZONES } from './pharmacyData.ts';
 
 describe('pharmacy3dLayout architecture & medication resolver', () => {
   it('models the exact pharmacy spatial layout requested by the user', () => {
@@ -45,11 +47,20 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(aisle2.length, 2);
     assert.equal(aisle3.length, 1);
 
+    assert.equal(layout.units.some((u) => u.id === 'placard-3'), false);
+    const rightFace = layout.units.find((u) => u.id === 'placard-2-droite-face-droite')!;
+    assert.ok(rightFace);
+    assert.equal(rightFace.aisle, 'allee-3');
+    assert.equal(rightFace.zoneId, 'sirops');
+    assert.ok(rightFace.rotationY > 0);
+    const zonesById = Object.fromEntries(ZONES.map((z) => [z.id, z]));
+    assert.equal(getUnitZoneColor(rightFace, zonesById), '#047857');
+
     for (const cab of [...aisle1, ...aisle2, ...aisle3]) {
       assert.equal(cab.shelvesCount, 7);
     }
 
-    // All 7 required camera presets exist
+    // All 7 required camera presets exist, and Allée 3 views right face from the right looking left
     const presetIds = CAMERA_PRESETS.map((p) => p.id);
     assert.deepEqual(presetIds, [
       'global',
@@ -60,6 +71,12 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       'allee-3',
       'top',
     ]);
+    const allee3Preset = CAMERA_PRESETS.find((p) => p.id === 'allee-3')!;
+    assert.ok(allee3Preset.position.x > 3);
+    assert.ok(allee3Preset.target.x < allee3Preset.position.x);
+    const rightFaceView = getCameraViewForUnit(rightFace);
+    assert.ok(rightFaceView.position.x > 3);
+    assert.ok(rightFaceView.target.x < rightFaceView.position.x);
   });
 
   it('updates parapharmacy drawers (4 or 5) and placard shelves (6 or 7) cleanly', () => {
@@ -89,7 +106,8 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(aisle1Focused.has('comptoir'), false);
 
     const aisle3Focused = getFocusedUnitIds(layout, 'allee-3', null)!;
-    assert.equal(aisle3Focused.has('placard-3'), true);
+    assert.equal(aisle3Focused.has('placard-2-droite-face-droite'), true);
+    assert.equal(aisle3Focused.has('placard-3'), false);
     assert.equal(aisle3Focused.size, 1);
 
     // Focusing a specific cabinet keeps its aisle pair visible
@@ -141,9 +159,35 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     };
     const clamped = resolveMedication3DLocation(medOnShelf7, layout6)!;
     assert.equal(clamped.compartmentIndex, 6);
+
+    // Ensure Sirops meds & legacy Placard 3 refs resolve to Placard 2-Droite (Face Droite), not Face Gauche
+    const maxilase = MEDICATIONS.find((m) => m.id === 'maxilase-sirop')!;
+    const resolvedMaxilase = resolveMedication3DLocation(maxilase, layout7)!;
+    assert.equal(resolvedMaxilase.unitId, 'placard-2-droite-face-droite');
+
+    const legacyPlacard3Med = {
+      ...maxilase,
+      furniture3dId: 'placard-3',
+      emplacementExact: 'Placard 3 · Étagère 4 · Lettre M',
+      compartmentIndex: 4,
+    };
+    assert.equal(
+      resolveMedication3DLocation(legacyPlacard3Med, layout7)!.unitId,
+      'placard-2-droite-face-droite'
+    );
+
+    const textOnlyRightFaceMed = {
+      ...maxilase,
+      furniture3dId: undefined,
+      emplacementExact: 'Placard 2-Droite (Face Droite) · Étagère 2 · Lettre R',
+      compartmentIndex: undefined,
+    };
+    const resolvedTextOnly = resolveMedication3DLocation(textOnlyRightFaceMed, layout7)!;
+    assert.equal(resolvedTextOnly.unitId, 'placard-2-droite-face-droite');
+    assert.equal(resolvedTextOnly.compartmentIndex, 2);
   });
 
-  it('sanitizes partial/legacy v1 layout configs and upgrades shelvesCount to 6', () => {
+  it('sanitizes partial/legacy v1/v2 layout configs, migrates placard-3 and upgrades version to 3', () => {
     const sanitized = sanitizePharmacy3DLayout({
       version: 1,
       parapharmacieDrawers: 4,
@@ -155,16 +199,29 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
         { id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' },
       ],
     });
-    assert.equal(sanitized.version, 2);
+    assert.equal(sanitized.version, 3);
     assert.equal(sanitized.units.length, DEFAULT_PHARMACY_3D_LAYOUT.units.length);
     assert.equal(sanitized.parapharmacieDrawers, 4);
     assert.equal(sanitized.placardsShelves, 6);
     assert.equal(sanitized.units.find((u) => u.id === 'comptoir')!.name, 'Comptoir (Module vert)');
     assert.equal(sanitized.units.find((u) => u.id === 'parapharmacie')!.shelvesCount, 6);
     assert.equal(sanitized.units.find((u) => u.id === 'arriere-gauche')!.shelvesCount, 6);
-    const p3 = sanitized.units.find((u) => u.id === 'placard-3')!;
-    assert.equal(p3.name, 'Placard Sirops Custom');
-    assert.equal(p3.shelvesCount, 6);
-    assert.equal(formatFull3DLocation(p3, 'shelf', 2), 'Placard Sirops Custom · Étagère 2');
+    assert.equal(sanitized.units.find((u) => u.id === 'placard-3'), undefined);
+    const rightFace = sanitized.units.find((u) => u.id === 'placard-2-droite-face-droite')!;
+    assert.equal(rightFace.name, 'Placard Sirops Custom');
+    assert.equal(rightFace.shelvesCount, 6);
+    assert.equal(rightFace.visualColor, '#047857');
+    assert.equal(formatFull3DLocation(rightFace, 'shelf', 2), 'Placard Sirops Custom · Étagère 2');
+
+    const v2Default = sanitizePharmacy3DLayout({
+      version: 2,
+      units: [{ id: 'placard-3', name: 'Placard 3', zoneId: 'sirops' }],
+    });
+    assert.equal(v2Default.version, 3);
+    const upgradedRightFace = v2Default.units.find(
+      (u) => u.id === 'placard-2-droite-face-droite'
+    )!;
+    assert.equal(upgradedRightFace.name, 'Placard 2-Droite (Face Droite)');
+    assert.equal(upgradedRightFace.shortLabel, 'Placard 2-D (D)');
   });
 });

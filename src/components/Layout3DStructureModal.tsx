@@ -52,9 +52,16 @@ export function Layout3DStructureModal({
       curr.map((u) => {
         if (u.id !== unitId) return u;
         const nextName = patch.name !== undefined ? patch.name : u.name;
+        const nextVisualColor =
+          patch.zoneId !== undefined
+            ? u.id === 'placard-2-droite-face-droite' && patch.zoneId === 'sirops'
+              ? '#047857'
+              : undefined
+            : u.visualColor;
         return {
           ...u,
           ...patch,
+          visualColor: nextVisualColor,
           shortLabel: nextName.trim().slice(0, 14) || u.shortLabel,
         };
       })
@@ -78,7 +85,7 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 2,
+        version: 3,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
         units: cleanedUnits,
@@ -175,10 +182,10 @@ export function Layout3DStructureModal({
 
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
               <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                Étages des 5 grands placards
+                Étages des grands placards (5 faces)
               </p>
               <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                Allées 1, 2 et 3 derrière le passage central
+                Allées 1, 2 et Face Droite du Placard 2-D (Allée 3)
               </p>
               <div className="mt-2.5 grid grid-cols-2 gap-2">
                 {([6, 7] as const).map((count) => (

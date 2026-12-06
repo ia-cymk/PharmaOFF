@@ -421,14 +421,13 @@ export function buildPharmacy3DScene(params: {
   floorMesh.receiveShadow = enableShadows;
   root.add(floorMesh);
 
-  // Tinted architectural floor zones (Comptoir, Parapharmacie, Entrée arrière, Allées 1-2-3)
+  // Tinted architectural floor zones (Comptoir, Parapharmacie, Entrée arrière, Allées 1-2)
   const floorZones: Array<{ x: number; z: number; w: number; d: number; color: string }> = [
     { x: 0.0, z: 4.15, w: 5.55, d: 2.55, color: '#65A30D' }, // Comptoir
     { x: -4.75, z: 3.1, w: 2.15, d: 4.55, color: '#BE185D' }, // Parapharmacie
     { x: 0.0, z: 1.4, w: 1.65, d: 2.2, color: '#0F766E' }, // Entrée arrière
     { x: -3.0, z: -2.95, w: 2.15, d: 4.55, color: '#1D4ED8' }, // Allée 1
     { x: 0.0, z: -2.95, w: 2.15, d: 4.55, color: '#047857' }, // Allée 2
-    { x: 2.85, z: -2.95, w: 2.15, d: 4.55, color: '#7E22CE' }, // Allée 3
   ];
 
   for (const zonePad of floorZones) {
@@ -489,7 +488,7 @@ export function buildPharmacy3DScene(params: {
     { x: -0.6, z: -5.58, w: 11.4, h: 0.55, d: 0.18 },
     // Left wall behind Parapharmacie & Allée 1
     { x: -5.85, z: -0.1, w: 0.18, h: 0.55, d: 11.15 },
-    // Right wall behind Placard 3
+    // Right wall bounding Allée 3
     { x: 4.2, z: -1.8, w: 0.18, h: 0.55, d: 7.7 },
     // Low separation stub between Parapharmacie space and backroom Allée 1
     { x: -4.55, z: 0.55, w: 2.5, h: 0.42, d: 0.16 },

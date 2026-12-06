@@ -39,6 +39,8 @@ export interface Furniture3DUnit {
   type: Furniture3DType;
   aisle: AisleId;
   zoneId: string;
+  /** Optional visual hex color override (keeps double-sided cabinet style consistent) */
+  visualColor?: string;
   sortingRule: string;
   position: Vector3Tuple;
   /** Y rotation in radians (0 = faces +Z toward front/customer) */
@@ -55,7 +57,7 @@ export interface Furniture3DUnit {
 }
 
 export interface Pharmacy3DLayoutConfig {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   parapharmacieDrawers: 4 | 5;
   placardsShelves: 6 | 7;
   units: Furniture3DUnit[];
@@ -137,8 +139,8 @@ export const CAMERA_PRESETS: CameraPresetConfig[] = [
     id: 'allee-3',
     label: 'Allée 3',
     shortLabel: 'Allée 3',
-    position: { x: 0.65, y: 2.25, z: -0.25 },
-    target: { x: 3.55, y: 1.22, z: -3.15 },
+    position: { x: 4.15, y: 2.25, z: -0.35 },
+    target: { x: 1.8, y: 1.22, z: -3.15 },
     isolateAisle: 'allee-3',
   },
   {
@@ -205,17 +207,17 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
   {
     id: 'marker-allee-3',
     text: 'ALLÉE 3',
-    subtext: '1 placard',
-    position: { x: 2.6, y: 0.016, z: -0.25 },
+    subtext: 'Face droite · Sirops',
+    position: { x: 2.85, y: 0.016, z: -0.25 },
     rotationY: 0,
-    width: 1.45,
+    width: 1.65,
     depth: 0.64,
-    accentColor: '#7E22CE',
+    accentColor: '#047857',
   },
 ];
 
 export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
-  version: 2,
+  version: 3,
   parapharmacieDrawers: 5,
   placardsShelves: 7,
   units: [
@@ -285,7 +287,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       drawersCount: 5,
     },
 
-    // D. Zone Arrière / Couloirs : 3 allées parallèles, 5 grands placards (6 ou 7 étages)
+    // D. Zone Arrière / Couloirs : 3 allées parallèles, 5 faces de grands placards (6 ou 7 étages)
     // Allée 1 (gauche) : 2 grands placards face à face
     {
       id: 'placard-1-gauche',
@@ -346,18 +348,19 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       drawersCount: 0,
     },
 
-    // Allée 3 (droite) : 1 seul grand placard
+    // Allée 3 (droite) : face droite du Placard 2-Droite (double face dos à dos, style vert)
     {
-      id: 'placard-3',
-      name: 'Placard 3',
-      shortLabel: 'Placard 3',
+      id: 'placard-2-droite-face-droite',
+      name: 'Placard 2-Droite (Face Droite)',
+      shortLabel: 'Placard 2-D (D)',
       type: 'aisle_cabinet',
       aisle: 'allee-3',
       zoneId: 'sirops',
+      visualColor: '#047857',
       sortingRule: 'Sirops, solutions buvables & pédiatrie classés par indication puis A-Z',
-      position: { x: 3.65, y: 0, z: -3.15 },
-      rotationY: -Math.PI / 2,
-      dimensions: { width: 4.1, height: 2.42, depth: 0.62 },
+      position: { x: 1.8, y: 0, z: -3.15 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
       shelvesCount: 7,
       drawersCount: 0,
     },
@@ -366,7 +369,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
 
 export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
   return {
-    version: 2,
+    version: 3,
     parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
     placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
     units: DEFAULT_PHARMACY_3D_LAYOUT.units.map((u) => ({
@@ -399,7 +402,7 @@ export function applyLayoutStructureParams(
 
   return {
     ...layout,
-    version: 2,
+    version: 3,
     parapharmacieDrawers: nextParaDrawers,
     placardsShelves: nextPlacardShelves,
     units: layout.units.map((u) => {
@@ -435,7 +438,9 @@ export function sanitizePharmacy3DLayout(
   }
 
   const obj = raw as Record<string, unknown>;
-  const isLegacyV1 = obj.version !== 2;
+  const rawVersion = typeof obj.version === 'number' ? obj.version : 1;
+  const isLegacyV1 = rawVersion < 2;
+  const isLegacyBeforeV3 = rawVersion < 3;
   const parapharmacieDrawers: 4 | 5 =
     obj.parapharmacieDrawers === 4 ? 4 : 5;
   const placardsShelves: 6 | 7 =
@@ -452,7 +457,13 @@ export function sanitizePharmacy3DLayout(
   const fallbackZoneId = validZoneIds ? Array.from(validZoneIds)[0] ?? 'general-az' : 'general-az';
 
   const units = defaults.units.map((baseUnit) => {
-    const inc = incomingById.get(baseUnit.id);
+    // Migrate legacy v1/v2 `placard-3` customizations onto `placard-2-droite-face-droite`
+    const legacyPlacard3 =
+      isLegacyBeforeV3 && baseUnit.id === 'placard-2-droite-face-droite'
+        ? incomingById.get('placard-3')
+        : undefined;
+    const inc = incomingById.get(baseUnit.id) ?? legacyPlacard3;
+
     let zoneId = baseUnit.zoneId;
     if (inc && typeof inc.zoneId === 'string' && inc.zoneId.trim()) {
       zoneId = inc.zoneId.trim();
@@ -466,14 +477,21 @@ export function sanitizePharmacy3DLayout(
         ? inc.name.trim()
         : baseUnit.name;
 
-    // Upgrade legacy v1 default name for counter ("Comptoir Principal") smoothly
+    // Upgrade legacy v1 counter name & legacy v2 "Placard 3" default name smoothly
+    const isLegacyPlacard3DefaultName =
+      legacyPlacard3 !== undefined &&
+      !incomingById.has(baseUnit.id) &&
+      /^placard\s*3$/i.test(rawName);
     const name =
-      isLegacyV1 && baseUnit.id === 'comptoir' && rawName === 'Comptoir Principal'
+      (isLegacyV1 && baseUnit.id === 'comptoir' && rawName === 'Comptoir Principal') ||
+      isLegacyPlacard3DefaultName
         ? baseUnit.name
         : rawName;
 
     const shortLabel =
-      inc && typeof inc.shortLabel === 'string' && inc.shortLabel.trim()
+      isLegacyPlacard3DefaultName
+        ? baseUnit.shortLabel
+        : inc && typeof inc.shortLabel === 'string' && inc.shortLabel.trim()
         ? inc.shortLabel.trim()
         : name.slice(0, 14);
 
@@ -487,6 +505,15 @@ export function sanitizePharmacy3DLayout(
         ? baseUnit.sortingRule
         : rawRule;
 
+    // Keep the green style on Placard 2-Droite (Face Droite) when linked to Sirops,
+    // or respect user-reassigned zone color if changed away from Sirops
+    const visualColor =
+      typeof inc?.visualColor === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(inc.visualColor)
+        ? inc.visualColor
+        : baseUnit.visualColor && zoneId === baseUnit.zoneId
+        ? baseUnit.visualColor
+        : undefined;
+
     // Always enforce architectural shelf/drawer counts for non-customizable units
     const shelvesCount =
       baseUnit.type === 'aisle_cabinet' ? placardsShelves : baseUnit.shelvesCount;
@@ -498,6 +525,7 @@ export function sanitizePharmacy3DLayout(
       name,
       shortLabel,
       zoneId,
+      visualColor,
       sortingRule,
       shelvesCount,
       drawersCount,
@@ -505,7 +533,7 @@ export function sanitizePharmacy3DLayout(
   });
 
   return {
-    version: 2,
+    version: 3,
     parapharmacieDrawers,
     placardsShelves,
     units,
@@ -643,9 +671,23 @@ export function getCameraViewForUnit(unit: Furniture3DUnit): {
   };
 
   if (unit.type === 'aisle_cabinet') {
+    if (unit.aisle === 'allee-3') {
+      // View from Allée 3 looking left toward the green right face of Placard 2-Droite
+      return {
+        position: {
+          x: 4.05,
+          y: 2.25,
+          z: -0.35,
+        },
+        target: {
+          x: unit.position.x + fx * 0.25,
+          y: 1.2,
+          z: unit.position.z + 0.1,
+        },
+      };
+    }
     // View diagonally from the aisle entrance looking at the cabinet face
-    const aisleCenterX =
-      unit.aisle === 'allee-1' ? -3.0 : unit.aisle === 'allee-2' ? 0.0 : 2.55;
+    const aisleCenterX = unit.aisle === 'allee-1' ? -3.0 : 0.0;
     return {
       position: {
         x: aisleCenterX + fx * 0.35,
@@ -727,9 +769,13 @@ export function resolveMedication3DLocation(
     };
   };
 
-  // 1. Direct explicit 3D assignment
-  if (med.furniture3dId && unitsById.has(med.furniture3dId)) {
-    const unit = unitsById.get(med.furniture3dId)!;
+  // 1. Direct explicit 3D assignment (with automatic fallback for legacy placard-3 IDs)
+  const resolvedExplicitId =
+    med.furniture3dId === 'placard-3'
+      ? 'placard-2-droite-face-droite'
+      : med.furniture3dId;
+  if (resolvedExplicitId && unitsById.has(resolvedExplicitId)) {
+    const unit = unitsById.get(resolvedExplicitId)!;
     const compType: CompartmentType =
       med.compartmentType ??
       (unit.type === 'counter' ? 'unit' : unit.shelvesCount > 0 ? 'shelf' : 'drawer');
@@ -764,7 +810,19 @@ export function resolveMedication3DLocation(
     }
   }
 
-  for (const unit of layout.units) {
+  // Map legacy "Placard 3" text references directly to Placard 2-Droite (Face Droite)
+  if (/\bplacard\s*3\b/.test(normLoc)) {
+    const rightFace = unitsById.get('placard-2-droite-face-droite');
+    if (rightFace) {
+      return clampCompartment(rightFace, 'shelf', explicitNum);
+    }
+  }
+
+  // Check longer unit names first so "Placard 2-Droite (Face Droite)" matches before "Placard 2-Droite"
+  const unitsBySpecificity = [...layout.units].sort(
+    (a, b) => normalizeText(b.name).length - normalizeText(a.name).length
+  );
+  for (const unit of unitsBySpecificity) {
     const normUnitName = normalizeText(unit.name);
     const normUnitId = normalizeText(unit.id.replace(/-/g, ' '));
     if (
@@ -828,6 +886,7 @@ export function getUnitZoneColor(
   unit: Furniture3DUnit,
   zonesById: Record<string, Zone>
 ): string {
+  if (unit.visualColor) return unit.visualColor;
   const linked = zonesById[unit.zoneId];
   if (linked?.couleur) return linked.couleur;
   if (unit.type === 'parapharmacy') return '#BE185D';
