@@ -16,6 +16,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type { Medication, Zone } from '../data/pharmacyData';
+import type { Pharmacy3DLayoutConfig } from '../data/pharmacy3dLayout';
 import type { ImportStats, PharmacyStateData } from '../utils/pharmacyStorage';
 import { exportPharmacyJson } from '../utils/pharmacyStorage';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -24,6 +25,7 @@ interface SettingsPlanViewProps {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
+  layout3d: Pharmacy3DLayoutConfig;
   countsByZone: Record<string, number>;
   syncCode: string;
   isCloudConfigured: boolean;
@@ -47,6 +49,7 @@ export function SettingsPlanView({
   pharmacyName,
   zones,
   medications,
+  layout3d,
   countsByZone,
   syncCode,
   isCloudConfigured,
@@ -94,6 +97,7 @@ export function SettingsPlanView({
     pharmacyName,
     zones,
     medications,
+    layout3d,
   });
 
   const handleDownloadJson = () => {
@@ -334,9 +338,9 @@ export function SettingsPlanView({
             </div>
             <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
               Téléchargez l’ensemble de vos{' '}
-              <span className="font-mono font-bold tabular-nums">{zones.length}</span> zones et{' '}
+              <span className="font-mono font-bold tabular-nums">{zones.length}</span> zones,{' '}
               <span className="font-mono font-bold tabular-nums">{medications.length}</span>{' '}
-              médicaments pour les sauvegarder ou les modifier sur PC.
+              médicaments et la maquette 3D ({layout3d.units.length} meubles) en JSON.
             </p>
           </div>
 

@@ -8,6 +8,12 @@ import {
   type TypeMeuble,
   type Zone,
 } from '../data/pharmacyData';
+import {
+  cloneDefault3DLayout,
+  sanitizePharmacy3DLayout,
+  type CompartmentType,
+  type Pharmacy3DLayoutConfig,
+} from '../data/pharmacy3dLayout';
 import { normalizeText } from './fuzzySearch';
 
 export const PHARMACY_STORAGE_KEY = 'officinemap-db-v1';
@@ -16,6 +22,7 @@ export interface PharmacyStateData {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
+  layout3d: Pharmacy3DLayoutConfig;
 }
 
 export interface PharmacyExportPayload {
@@ -24,6 +31,7 @@ export interface PharmacyExportPayload {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
+  layout3d: Pharmacy3DLayoutConfig;
 }
 
 export interface ImportStats {
@@ -42,6 +50,9 @@ export interface QuickMedicationInput {
   classeTherapeutique?: string;
   zoneId: string;
   emplacementExact: string;
+  furniture3dId?: string;
+  compartmentType?: CompartmentType;
+  compartmentIndex?: number;
   noteRapide?: string;
   momentPrise?: MomentPrise;
   frigo?: boolean;
@@ -75,6 +86,7 @@ export function cloneDefaultData(): PharmacyStateData {
       conseilComptoir: [...m.conseilComptoir],
       questionsPatient: [...m.questionsPatient],
     })),
+    layout3d: cloneDefault3DLayout(),
   };
 }
 
@@ -243,6 +255,22 @@ function sanitizeMedication(
         : 'Officine',
     zoneId,
     emplacementExact,
+    furniture3dId:
+      typeof obj.furniture3dId === 'string' && obj.furniture3dId.trim()
+        ? obj.furniture3dId.trim()
+        : undefined,
+    compartmentType:
+      obj.compartmentType === 'unit' ||
+      obj.compartmentType === 'shelf' ||
+      obj.compartmentType === 'drawer'
+        ? obj.compartmentType
+        : undefined,
+    compartmentIndex:
+      typeof obj.compartmentIndex === 'number' &&
+      Number.isFinite(obj.compartmentIndex) &&
+      obj.compartmentIndex >= 1
+        ? Math.round(obj.compartmentIndex)
+        : undefined,
     regleParticuliere,
     momentPrise,
     frigo: typeof obj.frigo === 'boolean' ? obj.frigo : zoneId === 'frigo',
@@ -324,6 +352,7 @@ export function loadPharmacyData(
           : 'Mon Officine',
       zones,
       medications,
+      layout3d: sanitizePharmacy3DLayout(parsed.layout3d, validZoneIds),
     };
   } catch {
     return cloneDefaultData();
@@ -351,6 +380,7 @@ export function savePharmacyData(
         pharmacyName: data.pharmacyName,
         zones: data.zones,
         medications: data.medications,
+        layout3d: data.layout3d,
       })
     );
   } catch {
@@ -365,6 +395,7 @@ export function exportPharmacyJson(data: PharmacyStateData): string {
     pharmacyName: data.pharmacyName,
     zones: [...data.zones].sort((a, b) => a.ordre - b.ordre),
     medications: data.medications,
+    layout3d: data.layout3d,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -420,6 +451,11 @@ export function parseAndValidatePharmacyImport(
     };
   }
 
+  const validZoneIds = zones.length > 0 ? new Set(zones.map((z) => z.id)) : undefined;
+  const layout3d = obj.layout3d
+    ? sanitizePharmacy3DLayout(obj.layout3d, validZoneIds)
+    : undefined;
+
   return {
     ok: true,
     data: {
@@ -429,13 +465,19 @@ export function parseAndValidatePharmacyImport(
           : undefined,
       zones,
       medications,
+      layout3d,
     },
   };
 }
 
 export function mergePharmacyData(
   current: PharmacyStateData,
-  incoming: { pharmacyName?: string; zones: Zone[]; medications: Medication[] },
+  incoming: {
+    pharmacyName?: string;
+    zones: Zone[];
+    medications: Medication[];
+    layout3d?: Pharmacy3DLayoutConfig;
+  },
   mode: 'replace' | 'merge'
 ): PharmacyStateData & { stats: ImportStats } {
   if (mode === 'replace') {
@@ -455,6 +497,10 @@ export function mergePharmacyData(
       pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
       zones: nextZones,
       medications: nextMeds,
+      layout3d: sanitizePharmacy3DLayout(
+        incoming.layout3d ?? current.layout3d,
+        validZoneIds
+      ),
       stats: {
         zonesAdded: nextZones.length,
         zonesUpdated: 0,
@@ -502,6 +548,10 @@ export function mergePharmacyData(
     pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
     zones: nextZones,
     medications: Array.from(medMap.values()),
+    layout3d: sanitizePharmacy3DLayout(
+      incoming.layout3d ?? current.layout3d,
+      validZoneIds
+    ),
     stats: {
       zonesAdded,
       zonesUpdated,
@@ -593,6 +643,9 @@ export function createQuickMedication(
     emplacementExact:
       input.emplacementExact.trim() ||
       `Lettre ${nomCommercial.charAt(0).toUpperCase()}`,
+    furniture3dId: input.furniture3dId,
+    compartmentType: input.compartmentType,
+    compartmentIndex: input.compartmentIndex,
     regleParticuliere: note || undefined,
     momentPrise: input.momentPrise ?? 'Indifférent',
     frigo: isFrigo,

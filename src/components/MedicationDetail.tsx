@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Baby,
+  Box,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -35,6 +36,7 @@ interface MedicationDetailContentProps {
   zonesById: Record<string, Zone>;
   onSelectMedication?: (medication: Medication) => void;
   onViewOnPlan?: (medication: Medication) => void;
+  onViewIn3D?: (medication: Medication) => void;
   onEdit?: (medication: Medication) => void;
   onDelete?: (medicationId: string) => void;
   onClose?: () => void;
@@ -59,6 +61,7 @@ export function MedicationDetailContent({
   zonesById,
   onSelectMedication,
   onViewOnPlan,
+  onViewIn3D,
   onEdit,
   onDelete,
   onClose,
@@ -115,17 +118,27 @@ export function MedicationDetailContent({
           {zone.descriptionPhysique}
         </p>
 
-        {/* Action Strip inside Location Header: Voir sur le plan + Modifier + Supprimer */}
-        {(onViewOnPlan || onEdit || onDelete) && (
+        {/* Action Strip inside Location Header: Voir en 3D + Voir sur le plan + Modifier + Supprimer */}
+        {(onViewIn3D || onViewOnPlan || onEdit || onDelete) && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
+            {onViewIn3D && (
+              <button
+                type="button"
+                onClick={() => onViewIn3D(medication)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-extrabold text-slate-950 shadow-xs transition-transform active:scale-[0.98]"
+              >
+                <Box className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
+                <span>Voir en 3D</span>
+              </button>
+            )}
             {onViewOnPlan && (
               <button
                 type="button"
                 onClick={() => onViewOnPlan(medication)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-extrabold text-slate-950 shadow-xs transition-transform active:scale-[0.98]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/20 px-3 text-xs font-bold text-white transition-colors hover:bg-black/30"
               >
-                <Map className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
-                <span>Voir sur le plan</span>
+                <Map className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Plan 2D</span>
               </button>
             )}
             {onEdit && (
@@ -536,6 +549,7 @@ interface MobileMedicationSheetProps {
   zonesById: Record<string, Zone>;
   onSelectMedication?: (medication: Medication) => void;
   onViewOnPlan?: (medication: Medication) => void;
+  onViewIn3D?: (medication: Medication) => void;
   onEdit?: (medication: Medication) => void;
   onDelete?: (medicationId: string) => void;
   onClose: () => void;
@@ -549,6 +563,7 @@ export function MobileMedicationSheet({
   zonesById,
   onSelectMedication,
   onViewOnPlan,
+  onViewIn3D,
   onEdit,
   onDelete,
   onClose,
@@ -587,6 +602,7 @@ export function MobileMedicationSheet({
             zonesById={zonesById}
             onSelectMedication={onSelectMedication}
             onViewOnPlan={onViewOnPlan}
+            onViewIn3D={onViewIn3D}
             onEdit={onEdit}
             onDelete={onDelete}
             onClose={onClose}

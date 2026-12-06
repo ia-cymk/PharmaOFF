@@ -1,0 +1,789 @@
+import type { Medication, Zone } from './pharmacyData';
+import { normalizeText } from '../utils/fuzzySearch';
+
+export type Furniture3DType =
+  | 'counter'
+  | 'back_block'
+  | 'parapharmacy'
+  | 'aisle_cabinet';
+
+export type AisleId =
+  | 'comptoir'
+  | 'arriere'
+  | 'parapharmacie'
+  | 'allee-1'
+  | 'allee-2'
+  | 'allee-3';
+
+export type CompartmentType = 'unit' | 'shelf' | 'drawer';
+
+export type CameraPresetId =
+  | 'global'
+  | 'comptoir'
+  | 'parapharmacie'
+  | 'allee-1'
+  | 'allee-2'
+  | 'allee-3'
+  | 'top';
+
+export interface Vector3Tuple {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Furniture3DUnit {
+  id: string;
+  name: string;
+  shortLabel: string;
+  type: Furniture3DType;
+  aisle: AisleId;
+  zoneId: string;
+  sortingRule: string;
+  position: Vector3Tuple;
+  /** Y rotation in radians (0 = faces +Z toward front/customer) */
+  rotationY: number;
+  dimensions: {
+    width: number;
+    height: number;
+    depth: number;
+  };
+  /** Number of upper shelves (0 for counter) */
+  shelvesCount: number;
+  /** Number of bottom drawers (or counter units for type === 'counter') */
+  drawersCount: number;
+}
+
+export interface Pharmacy3DLayoutConfig {
+  version: 1;
+  parapharmacieDrawers: 4 | 5;
+  placardsShelves: 6 | 7;
+  units: Furniture3DUnit[];
+}
+
+export interface CameraPresetConfig {
+  id: CameraPresetId;
+  label: string;
+  shortLabel: string;
+  position: Vector3Tuple;
+  target: Vector3Tuple;
+  /** Which aisle to isolate when this camera preset is chosen (null = show all opaque) */
+  isolateAisle: AisleId | null;
+}
+
+export interface Resolved3DTarget {
+  unitId: string;
+  compartmentType: CompartmentType;
+  /** 1-based index */
+  compartmentIndex: number;
+  aisle: AisleId;
+  label: string;
+}
+
+export interface FloorMarkerConfig {
+  id: string;
+  text: string;
+  subtext?: string;
+  position: Vector3Tuple;
+  rotationY: number;
+  width: number;
+  depth: number;
+  accentColor: string;
+  arrowDirection?: 'back' | 'left';
+}
+
+export const CAMERA_PRESETS: CameraPresetConfig[] = [
+  {
+    id: 'global',
+    label: 'Vue globale',
+    shortLabel: 'Globale',
+    position: { x: 6.8, y: 8.9, z: 10.6 },
+    target: { x: -0.6, y: 0.9, z: 0.0 },
+    isolateAisle: null,
+  },
+  {
+    id: 'comptoir',
+    label: 'Comptoir & Arrière',
+    shortLabel: 'Comptoir',
+    position: { x: 0.2, y: 3.7, z: 8.5 },
+    target: { x: 0.0, y: 1.0, z: 2.3 },
+    isolateAisle: 'comptoir',
+  },
+  {
+    id: 'parapharmacie',
+    label: 'Parapharmacie',
+    shortLabel: 'Parapharma',
+    position: { x: -0.5, y: 2.85, z: 4.5 },
+    target: { x: -5.2, y: 1.1, z: 3.1 },
+    isolateAisle: 'parapharmacie',
+  },
+  {
+    id: 'allee-1',
+    label: 'Allée 1',
+    shortLabel: 'Allée 1',
+    position: { x: -3.0, y: 3.45, z: 3.5 },
+    target: { x: -3.0, y: 1.25, z: -3.1 },
+    isolateAisle: 'allee-1',
+  },
+  {
+    id: 'allee-2',
+    label: 'Allée 2',
+    shortLabel: 'Allée 2',
+    position: { x: 0.0, y: 3.45, z: 3.5 },
+    target: { x: 0.0, y: 1.25, z: -3.1 },
+    isolateAisle: 'allee-2',
+  },
+  {
+    id: 'allee-3',
+    label: 'Allée 3',
+    shortLabel: 'Allée 3',
+    position: { x: 1.4, y: 3.3, z: 3.2 },
+    target: { x: 3.2, y: 1.25, z: -3.1 },
+    isolateAisle: 'allee-3',
+  },
+  {
+    id: 'top',
+    label: 'Vue de dessus',
+    shortLabel: 'Dessus',
+    position: { x: -0.6, y: 19.2, z: 2.2 },
+    target: { x: -0.6, y: 0.0, z: 0.1 },
+    isolateAisle: null,
+  },
+];
+
+export const FLOOR_MARKERS: FloorMarkerConfig[] = [
+  {
+    id: 'marker-comptoir',
+    text: 'COMPTOIR',
+    subtext: '4 unités rapides',
+    position: { x: 0.0, y: 0.016, z: 5.05 },
+    rotationY: 0,
+    width: 2.6,
+    depth: 0.68,
+    accentColor: '#047857',
+  },
+  {
+    id: 'marker-entree',
+    text: 'ENTRÉE ARRIÈRE',
+    position: { x: 0.0, y: 0.016, z: 1.4 },
+    rotationY: 0,
+    width: 1.65,
+    depth: 0.72,
+    accentColor: '#0F766E',
+    arrowDirection: 'back',
+  },
+  {
+    id: 'marker-parapharmacie',
+    text: 'PARAPHARMACIE',
+    subtext: 'Espace gauche',
+    position: { x: -4.25, y: 0.016, z: 3.1 },
+    rotationY: Math.PI / 2,
+    width: 2.7,
+    depth: 0.64,
+    accentColor: '#BE185D',
+  },
+  {
+    id: 'marker-allee-1',
+    text: 'ALLÉE 1',
+    subtext: '2 placards',
+    position: { x: -3.0, y: 0.016, z: -0.25 },
+    rotationY: 0,
+    width: 1.45,
+    depth: 0.64,
+    accentColor: '#1D4ED8',
+  },
+  {
+    id: 'marker-allee-2',
+    text: 'ALLÉE 2',
+    subtext: '2 placards',
+    position: { x: 0.0, y: 0.016, z: -0.25 },
+    rotationY: 0,
+    width: 1.45,
+    depth: 0.64,
+    accentColor: '#047857',
+  },
+  {
+    id: 'marker-allee-3',
+    text: 'ALLÉE 3',
+    subtext: '1 placard',
+    position: { x: 2.6, y: 0.016, z: -0.25 },
+    rotationY: 0,
+    width: 1.45,
+    depth: 0.64,
+    accentColor: '#7E22CE',
+  },
+];
+
+export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
+  version: 1,
+  parapharmacieDrawers: 5,
+  placardsShelves: 7,
+  units: [
+    // A. Zone Comptoir (avant) : 1 comptoir principal avec 4 unités/tiroirs-étagères
+    {
+      id: 'comptoir',
+      name: 'Comptoir Principal',
+      shortLabel: 'Comptoir',
+      type: 'counter',
+      aisle: 'comptoir',
+      zoneId: 'general-az',
+      sortingRule: 'Fortes rotations comptoir (Doliprane, Spasfon, Smecta, Fervex)',
+      position: { x: 0.0, y: 0, z: 3.85 },
+      rotationY: 0,
+      dimensions: { width: 4.8, height: 1.06, depth: 0.86 },
+      shelvesCount: 0,
+      drawersCount: 4,
+    },
+
+    // B. Mur Arrière-Comptoir (directement derrière le comptoir, de part et d'autre du passage central)
+    {
+      id: 'arriere-gauche',
+      name: 'Bloc Arrière-Gauche',
+      shortLabel: 'Arrière G.',
+      type: 'back_block',
+      aisle: 'arriere',
+      zoneId: 'collyres',
+      sortingRule: '4 étagères Collyres/ORL & sprays + 2 tiroirs bas chaîne du froid / accès rapide',
+      position: { x: -2.15, y: 0, z: 1.4 },
+      rotationY: 0,
+      dimensions: { width: 2.25, height: 2.15, depth: 0.62 },
+      shelvesCount: 4,
+      drawersCount: 2,
+    },
+    {
+      id: 'arriere-droite',
+      name: 'Bloc Arrière-Droite',
+      shortLabel: 'Arrière D.',
+      type: 'back_block',
+      aisle: 'arriere',
+      zoneId: 'pommades',
+      sortingRule: '4 étagères Pommades & gels topiques + 2 tiroirs bas crèmes/gels buccaux A-Z',
+      position: { x: 2.15, y: 0, z: 1.4 },
+      rotationY: 0,
+      dimensions: { width: 2.25, height: 2.15, depth: 0.62 },
+      shelvesCount: 4,
+      drawersCount: 2,
+    },
+
+    // C. Espace Parapharmacie (à gauche de l'espace comptoir, sans entrer par le passage central)
+    {
+      id: 'parapharmacie',
+      name: 'Linéaire Parapharmacie',
+      shortLabel: 'Parapharma',
+      type: 'parapharmacy',
+      aisle: 'parapharmacie',
+      zoneId: 'parapharmacie',
+      sortingRule: '4 longues étagères dermocosmétique & solaires + 5 tiroirs de réserve en bas',
+      position: { x: -5.35, y: 0, z: 3.1 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 4.5, height: 2.15, depth: 0.62 },
+      shelvesCount: 4,
+      drawersCount: 5,
+    },
+
+    // D. Zone Arrière / Couloirs : 3 allées parallèles, 5 grands placards (7 étages chacun)
+    // Allée 1 (gauche) : 2 grands placards face à face
+    {
+      id: 'placard-1-gauche',
+      name: 'Placard 1-Gauche',
+      shortLabel: 'Placard 1-G',
+      type: 'aisle_cabinet',
+      aisle: 'allee-1',
+      zoneId: 'atb-az',
+      sortingRule: 'Antibiotiques oraux A-Z (étages 1 à 7, de haut en bas)',
+      position: { x: -4.15, y: 0, z: -3.15 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
+      shelvesCount: 7,
+      drawersCount: 0,
+    },
+    {
+      id: 'placard-1-droite',
+      name: 'Placard 1-Droite',
+      shortLabel: 'Placard 1-D',
+      type: 'aisle_cabinet',
+      aisle: 'allee-1',
+      zoneId: 'general-az',
+      sortingRule: 'Général A-Z · Spécialités A à L par ordre alphabétique',
+      position: { x: -1.85, y: 0, z: -3.15 },
+      rotationY: -Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
+      shelvesCount: 7,
+      drawersCount: 0,
+    },
+
+    // Allée 2 (milieu) : 2 grands placards face à face
+    {
+      id: 'placard-2-gauche',
+      name: 'Placard 2-Gauche',
+      shortLabel: 'Placard 2-G',
+      type: 'aisle_cabinet',
+      aisle: 'allee-2',
+      zoneId: 'general-az',
+      sortingRule: 'Général A-Z · Spécialités M à R par ordre alphabétique',
+      position: { x: -1.15, y: 0, z: -3.15 },
+      rotationY: Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
+      shelvesCount: 7,
+      drawersCount: 0,
+    },
+    {
+      id: 'placard-2-droite',
+      name: 'Placard 2-Droite',
+      shortLabel: 'Placard 2-D',
+      type: 'aisle_cabinet',
+      aisle: 'allee-2',
+      zoneId: 'general-az',
+      sortingRule: 'Général A-Z · Spécialités S à Z & réserve chronique',
+      position: { x: 1.15, y: 0, z: -3.15 },
+      rotationY: -Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.6 },
+      shelvesCount: 7,
+      drawersCount: 0,
+    },
+
+    // Allée 3 (droite) : 1 seul grand placard
+    {
+      id: 'placard-3',
+      name: 'Placard 3',
+      shortLabel: 'Placard 3',
+      type: 'aisle_cabinet',
+      aisle: 'allee-3',
+      zoneId: 'sirops',
+      sortingRule: 'Sirops, solutions buvables & pédiatrie classés par indication puis A-Z',
+      position: { x: 3.65, y: 0, z: -3.15 },
+      rotationY: -Math.PI / 2,
+      dimensions: { width: 4.1, height: 2.42, depth: 0.62 },
+      shelvesCount: 7,
+      drawersCount: 0,
+    },
+  ],
+};
+
+export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
+  return {
+    version: 1,
+    parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
+    placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
+    units: DEFAULT_PHARMACY_3D_LAYOUT.units.map((u) => ({
+      ...u,
+      position: { ...u.position },
+      dimensions: { ...u.dimensions },
+    })),
+  };
+}
+
+/**
+ * Applies structural parameters (parapharmacie drawers 4|5, placards shelves 6|7)
+ * cleanly across the matching units in a layout config.
+ */
+export function applyLayoutStructureParams(
+  layout: Pharmacy3DLayoutConfig,
+  params: {
+    parapharmacieDrawers?: 4 | 5;
+    placardsShelves?: 6 | 7;
+  }
+): Pharmacy3DLayoutConfig {
+  const nextParaDrawers: 4 | 5 =
+    params.parapharmacieDrawers === 4 || params.parapharmacieDrawers === 5
+      ? params.parapharmacieDrawers
+      : layout.parapharmacieDrawers;
+  const nextPlacardShelves: 6 | 7 =
+    params.placardsShelves === 6 || params.placardsShelves === 7
+      ? params.placardsShelves
+      : layout.placardsShelves;
+
+  return {
+    ...layout,
+    parapharmacieDrawers: nextParaDrawers,
+    placardsShelves: nextPlacardShelves,
+    units: layout.units.map((u) => {
+      if (u.type === 'parapharmacy') {
+        return { ...u, drawersCount: nextParaDrawers };
+      }
+      if (u.type === 'aisle_cabinet') {
+        return { ...u, shelvesCount: nextPlacardShelves };
+      }
+      return u;
+    }),
+  };
+}
+
+/**
+ * Sanitizes a raw persisted/imported 3D layout object, merging cleanly with
+ * the architectural blueprint so every required unit always exists and has valid geometry.
+ */
+export function sanitizePharmacy3DLayout(
+  raw: unknown,
+  validZoneIds?: Set<string>
+): Pharmacy3DLayoutConfig {
+  const defaults = cloneDefault3DLayout();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaults;
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const parapharmacieDrawers: 4 | 5 =
+    obj.parapharmacieDrawers === 4 ? 4 : 5;
+  const placardsShelves: 6 | 7 =
+    obj.placardsShelves === 6 ? 6 : 7;
+
+  const incomingUnits = Array.isArray(obj.units) ? obj.units : [];
+  const incomingById = new Map<string, Record<string, unknown>>();
+  for (const item of incomingUnits) {
+    if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).id === 'string') {
+      incomingById.set((item as Record<string, unknown>).id as string, item as Record<string, unknown>);
+    }
+  }
+
+  const fallbackZoneId = validZoneIds ? Array.from(validZoneIds)[0] ?? 'general-az' : 'general-az';
+
+  const units = defaults.units.map((baseUnit) => {
+    const inc = incomingById.get(baseUnit.id);
+    let zoneId = baseUnit.zoneId;
+    if (inc && typeof inc.zoneId === 'string' && inc.zoneId.trim()) {
+      zoneId = inc.zoneId.trim();
+    }
+    if (validZoneIds && validZoneIds.size > 0 && !validZoneIds.has(zoneId)) {
+      zoneId = validZoneIds.has(baseUnit.zoneId) ? baseUnit.zoneId : fallbackZoneId;
+    }
+
+    const name =
+      inc && typeof inc.name === 'string' && inc.name.trim()
+        ? inc.name.trim()
+        : baseUnit.name;
+
+    const shortLabel =
+      inc && typeof inc.shortLabel === 'string' && inc.shortLabel.trim()
+        ? inc.shortLabel.trim()
+        : name.slice(0, 14);
+
+    const sortingRule =
+      inc && typeof inc.sortingRule === 'string' && inc.sortingRule.trim()
+        ? inc.sortingRule.trim()
+        : baseUnit.sortingRule;
+
+    const shelvesCount =
+      baseUnit.type === 'aisle_cabinet' ? placardsShelves : baseUnit.shelvesCount;
+    const drawersCount =
+      baseUnit.type === 'parapharmacy' ? parapharmacieDrawers : baseUnit.drawersCount;
+
+    return {
+      ...baseUnit,
+      name,
+      shortLabel,
+      zoneId,
+      sortingRule,
+      shelvesCount,
+      drawersCount,
+    };
+  });
+
+  return {
+    version: 1,
+    parapharmacieDrawers,
+    placardsShelves,
+    units,
+  };
+}
+
+export function formatCompartmentName(
+  unit: Furniture3DUnit,
+  type: CompartmentType,
+  index: number
+): string {
+  if (unit.type === 'counter' || type === 'unit') {
+    return `Comptoir ${index}`;
+  }
+  if (type === 'drawer') {
+    return `Tiroir ${index}`;
+  }
+  return `Étagère ${index}`;
+}
+
+export function formatFull3DLocation(
+  unit: Furniture3DUnit,
+  type: CompartmentType,
+  index: number
+): string {
+  if (unit.type === 'counter' || type === 'unit') {
+    return `Comptoir ${index}`;
+  }
+  return `${unit.name} · ${formatCompartmentName(unit, type, index)}`;
+}
+
+/**
+ * Returns the camera preset id best suited to inspect a given furniture unit or aisle.
+ */
+export function getCameraPresetForUnit(unit: Furniture3DUnit): CameraPresetId {
+  switch (unit.aisle) {
+    case 'comptoir':
+    case 'arriere':
+      return 'comptoir';
+    case 'parapharmacie':
+      return 'parapharmacie';
+    case 'allee-1':
+      return 'allee-1';
+    case 'allee-2':
+      return 'allee-2';
+    case 'allee-3':
+      return 'allee-3';
+  }
+}
+
+/**
+ * Computes which furniture unit IDs remain fully opaque (100%) when isolating an aisle
+ * or a specific furniture unit. All other units become semi-transparent (~15% opacity).
+ */
+export function getFocusedUnitIds(
+  layout: Pharmacy3DLayoutConfig,
+  isolatedAisle: AisleId | null,
+  focusedUnitId: string | null
+): Set<string> | null {
+  if (!isolatedAisle && !focusedUnitId) {
+    return null; // null means ALL units are fully opaque
+  }
+
+  // If isolating an aisle, show all furniture belonging to that aisle
+  if (isolatedAisle) {
+    const matching = new Set<string>();
+    for (const unit of layout.units) {
+      if (isolatedAisle === 'comptoir' || isolatedAisle === 'arriere') {
+        if (unit.aisle === 'comptoir' || unit.aisle === 'arriere') {
+          matching.add(unit.id);
+        }
+      } else if (unit.aisle === isolatedAisle) {
+        matching.add(unit.id);
+      }
+    }
+    if (focusedUnitId) {
+      matching.add(focusedUnitId);
+    }
+    return matching;
+  }
+
+  if (focusedUnitId) {
+    const unit = layout.units.find((u) => u.id === focusedUnitId);
+    if (!unit) return null;
+    // When focusing an aisle cabinet, also keep its opposing cabinet in the same aisle visible
+    const matching = new Set<string>();
+    for (const u of layout.units) {
+      if (u.aisle === unit.aisle) {
+        matching.add(u.id);
+      }
+    }
+    return matching;
+  }
+
+  return null;
+}
+
+/**
+ * Computes an ideal camera position + lookAt target focused closely on a specific furniture unit
+ * (with unobstructed sightline into the aisle or toward the front face).
+ */
+export function getCameraViewForUnit(unit: Furniture3DUnit): {
+  position: Vector3Tuple;
+  target: Vector3Tuple;
+} {
+  // Forward normal of the unit's front face:
+  // rotationY = 0 => front faces +Z (0, 0, 1)
+  // rotationY = +PI/2 => front faces +X (1, 0, 0)
+  // rotationY = -PI/2 => front faces -X (-1, 0, 0)
+  const fx = Math.sin(unit.rotationY);
+  const fz = Math.cos(unit.rotationY);
+
+  const centerY = unit.dimensions.height * 0.52;
+  const target: Vector3Tuple = {
+    x: unit.position.x,
+    y: centerY,
+    z: unit.position.z,
+  };
+
+  if (unit.type === 'aisle_cabinet') {
+    // View diagonally from the aisle entrance looking at the cabinet face
+    const aisleCenterX =
+      unit.aisle === 'allee-1' ? -3.0 : unit.aisle === 'allee-2' ? 0.0 : 2.55;
+    return {
+      position: {
+        x: aisleCenterX + fx * 0.35,
+        y: 2.55,
+        z: 1.45,
+      },
+      target: {
+        x: unit.position.x + fx * 0.25,
+        y: 1.2,
+        z: unit.position.z + 0.2,
+      },
+    };
+  }
+
+  if (unit.type === 'parapharmacy') {
+    return {
+      position: { x: -1.1, y: 2.45, z: 4.35 },
+      target: { x: unit.position.x, y: 1.1, z: unit.position.z },
+    };
+  }
+
+  if (unit.type === 'counter') {
+    return {
+      position: { x: 0.4, y: 3.1, z: 7.4 },
+      target: { x: unit.position.x, y: 0.65, z: unit.position.z },
+    };
+  }
+
+  // Back-counter blocks (Arrière-Gauche / Arrière-Droite)
+  return {
+    position: {
+      x: unit.position.x + (unit.position.x < 0 ? 0.45 : -0.45),
+      y: 2.6,
+      z: unit.position.z + fz * 4.3,
+    },
+    target,
+  };
+}
+
+/**
+ * Resolves any Medication to its exact 3D Furniture unit + compartment (shelf/drawer/unit).
+ * Works with both explicit 3D fields and legacy/custom text `emplacementExact` strings.
+ */
+export function resolveMedication3DLocation(
+  med: Medication,
+  layout: Pharmacy3DLayoutConfig
+): Resolved3DTarget | null {
+  if (layout.units.length === 0) return null;
+  const unitsById = new Map(layout.units.map((u) => [u.id, u]));
+
+  const clampCompartment = (
+    unit: Furniture3DUnit,
+    preferredType: CompartmentType,
+    preferredIndex: number
+  ): Resolved3DTarget => {
+    let compType: CompartmentType = preferredType;
+    if (unit.type === 'counter') {
+      compType = 'unit';
+    } else if (compType === 'drawer' && unit.drawersCount === 0) {
+      compType = 'shelf';
+    } else if (compType === 'shelf' && unit.shelvesCount === 0) {
+      compType = unit.drawersCount > 0 ? 'drawer' : 'unit';
+    } else if (compType === 'unit') {
+      compType = unit.shelvesCount > 0 ? 'shelf' : 'drawer';
+    }
+
+    const maxCount =
+      compType === 'shelf' ? Math.max(1, unit.shelvesCount) : Math.max(1, unit.drawersCount);
+    const clampedIndex = Math.max(1, Math.min(maxCount, Math.round(preferredIndex || 1)));
+
+    return {
+      unitId: unit.id,
+      compartmentType: compType,
+      compartmentIndex: clampedIndex,
+      aisle: unit.aisle,
+      label: formatFull3DLocation(unit, compType, clampedIndex),
+    };
+  };
+
+  // 1. Direct explicit 3D assignment
+  if (med.furniture3dId && unitsById.has(med.furniture3dId)) {
+    const unit = unitsById.get(med.furniture3dId)!;
+    const compType: CompartmentType =
+      med.compartmentType ??
+      (unit.type === 'counter' ? 'unit' : unit.shelvesCount > 0 ? 'shelf' : 'drawer');
+    return clampCompartment(unit, compType, med.compartmentIndex ?? 1);
+  }
+
+  // 2. Parse text emplacementExact for known furniture names & compartment numbers
+  const normLoc = normalizeText(med.emplacementExact || '');
+
+  const extractNumber = (pattern: RegExp, fallback = 1): number => {
+    const match = normLoc.match(pattern);
+    if (!match) return fallback;
+    const n = parseInt(match[1], 10);
+    return Number.isFinite(n) && n >= 1 ? n : fallback;
+  };
+
+  const explicitIsDrawer =
+    normLoc.includes('tiroir') || normLoc.includes('bac bas');
+  const explicitNum = extractNumber(
+    /\b(?:comptoir|etagere|tiroir(?:\s+rapide)?|bac|clayette|etage|niveau|unite)\s+(\d+)\b/,
+    1
+  );
+
+  // Match explicit furniture names inside emplacementExact
+  if (normLoc.includes('comptoir') || normLoc.includes('tiroir rapide')) {
+    const counter = unitsById.get('comptoir') ?? layout.units.find((u) => u.type === 'counter');
+    if (counter) {
+      return clampCompartment(counter, 'unit', explicitNum);
+    }
+  }
+
+  for (const unit of layout.units) {
+    const normUnitName = normalizeText(unit.name);
+    const normUnitId = normalizeText(unit.id.replace(/-/g, ' '));
+    if (
+      (normUnitName && normLoc.includes(normUnitName)) ||
+      (normUnitId && normLoc.includes(normUnitId))
+    ) {
+      const compType: CompartmentType =
+        unit.type === 'counter'
+          ? 'unit'
+          : explicitIsDrawer && unit.drawersCount > 0
+          ? 'drawer'
+          : 'shelf';
+      return clampCompartment(unit, compType, explicitNum);
+    }
+  }
+
+  // 3. Fallback: match by med.zoneId against layout units
+  const zoneUnits = layout.units.filter((u) => u.zoneId === med.zoneId);
+  if (zoneUnits.length > 0) {
+    // If multiple cabinets share general-az, distribute alphabetically by first letter
+    let chosenUnit = zoneUnits[0];
+    if (zoneUnits.length > 1) {
+      const aisleCabs = zoneUnits.filter((u) => u.type === 'aisle_cabinet');
+      if (aisleCabs.length > 0) {
+        const firstChar = normalizeText(med.nomCommercial).charAt(0);
+        if (firstChar >= 's' && aisleCabs.length >= 3) {
+          chosenUnit = aisleCabs[2];
+        } else if (firstChar >= 'm' && aisleCabs.length >= 2) {
+          chosenUnit = aisleCabs[1];
+        } else {
+          chosenUnit = aisleCabs[0];
+        }
+      }
+    }
+    const compType: CompartmentType =
+      chosenUnit.type === 'counter'
+        ? 'unit'
+        : explicitIsDrawer && chosenUnit.drawersCount > 0
+        ? 'drawer'
+        : chosenUnit.shelvesCount > 0
+        ? 'shelf'
+        : 'drawer';
+    return clampCompartment(chosenUnit, compType, explicitNum);
+  }
+
+  // 4. Special fallback for frigo medications if no unit has zoneId === 'frigo'
+  if (med.frigo || med.zoneId === 'frigo') {
+    const backLeft = unitsById.get('arriere-gauche');
+    if (backLeft) {
+      return clampCompartment(backLeft, 'drawer', explicitNum);
+    }
+  }
+
+  return clampCompartment(layout.units[0], 'unit', 1);
+}
+
+/**
+ * Helper to look up the visual color of a furniture unit from the current Zone dictionary.
+ */
+export function getUnitZoneColor(
+  unit: Furniture3DUnit,
+  zonesById: Record<string, Zone>
+): string {
+  const linked = zonesById[unit.zoneId];
+  if (linked?.couleur) return linked.couleur;
+  if (unit.type === 'parapharmacy') return '#BE185D';
+  if (unit.type === 'counter') return '#047857';
+  return '#334155';
+}

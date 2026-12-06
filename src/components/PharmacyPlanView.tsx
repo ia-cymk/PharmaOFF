@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Box,
   Crosshair,
   Edit3,
+  LayoutGrid,
   Layers,
   MapPin,
   Plus,
@@ -10,7 +12,16 @@ import {
   X,
 } from 'lucide-react';
 import type { Medication, Zone } from '../data/pharmacyData';
+import type { Pharmacy3DLayoutConfig } from '../data/pharmacy3dLayout';
 import { matchShelfIndex } from '../utils/pharmacyStorage';
+import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
+import { Layout3DStructureModal } from './Layout3DStructureModal';
+
+const Pharmacy3DMap = lazy(() =>
+  import('./Pharmacy3DMap').then((mod) => ({ default: mod.Pharmacy3DMap }))
+);
+
+export type PlanViewMode = '2d' | '3d';
 
 export interface PlanHighlightTarget {
   zoneId: string;
@@ -24,25 +35,42 @@ interface PharmacyPlanViewProps {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
+  layout3d: Pharmacy3DLayoutConfig;
+  viewMode: PlanViewMode;
+  onChangeViewMode: (mode: PlanViewMode) => void;
   highlightedTarget: PlanHighlightTarget | null;
+  highlighted3DMedication: Medication | null;
   onClearHighlight: () => void;
   onSelectMedication: (medication: Medication) => void;
   onAddMedicationInZone: (zoneId: string) => void;
+  onPlaceMedicationFrom3D: (prefill: PlaceMedication3DPrefill) => void;
+  onUpdateLayout3D: (nextLayout: Pharmacy3DLayoutConfig) => void;
+  onUpdateUnitSortingRule: (unitId: string, nextRule: string) => void;
   onEditZone: (zone: Zone) => void;
   onOpenZoneCreate: () => void;
+  isDark: boolean;
 }
 
 export function PharmacyPlanView({
   pharmacyName,
   zones,
   medications,
+  layout3d,
+  viewMode,
+  onChangeViewMode,
   highlightedTarget,
+  highlighted3DMedication,
   onClearHighlight,
   onSelectMedication,
   onAddMedicationInZone,
+  onPlaceMedicationFrom3D,
+  onUpdateLayout3D,
+  onUpdateUnitSortingRule,
   onEditZone,
   onOpenZoneCreate,
+  isDark,
 }: PharmacyPlanViewProps) {
+  const [isStructureModalOpen, setIsStructureModalOpen] = useState(false);
   const sortedZones = useMemo(
     () => [...zones].sort((a, b) => a.ordre - b.ordre),
     [zones]
@@ -103,7 +131,7 @@ export function PharmacyPlanView({
 
   return (
     <div className="space-y-4">
-      {/* Top heading & stats */}
+      {/* Top heading, stats & quick Plan 2D | Maquette 3D switch */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-extrabold tracking-tight text-slate-950 dark:text-white sm:text-2xl">
@@ -116,7 +144,10 @@ export function PharmacyPlanView({
             <span className="mx-1.5" aria-hidden="true">
               ·
             </span>
-            <span className="font-mono font-bold tabular-nums">{sortedZones.length}</span> meubles
+            <span className="font-mono font-bold tabular-nums">
+              {viewMode === '3d' ? layout3d.units.length : sortedZones.length}
+            </span>{' '}
+            meubles
             <span className="mx-1.5" aria-hidden="true">
               ·
             </span>
@@ -125,15 +156,81 @@ export function PharmacyPlanView({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenZoneCreate}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B] dark:text-slate-100 dark:hover:bg-slate-800"
-        >
-          <Plus className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-          <span>Ajouter un meuble</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Quick Segmented Switch: Plan 2D | Maquette 3D */}
+          <div
+            role="tablist"
+            aria-label="Mode d’affichage du plan"
+            className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === '2d'}
+              onClick={() => onChangeViewMode('2d')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+                viewMode === '2d'
+                  ? 'bg-white text-slate-950 shadow-xs dark:bg-[#131C2B] dark:text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Plan 2D</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === '3d'}
+              onClick={() => onChangeViewMode('3d')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-bold transition-colors ${
+                viewMode === '3d'
+                  ? 'bg-[#047857] text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Maquette 3D</span>
+            </button>
+          </div>
+
+          {viewMode === '2d' && (
+            <button
+              type="button"
+              onClick={onOpenZoneCreate}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B] dark:text-slate-100 dark:hover:bg-slate-800"
+            >
+              <Plus className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+              <span>Ajouter un meuble</span>
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* 3D Interactive Architectural Mockup View */}
+      {viewMode === '3d' ? (
+        <Suspense
+          fallback={
+            <div className="flex h-[540px] items-center justify-center rounded-2xl border border-slate-200 bg-slate-100 text-sm font-semibold text-slate-600 dark:border-slate-800 dark:bg-[#0F172A] dark:text-slate-300">
+              Chargement de la maquette 3D…
+            </div>
+          }
+        >
+          <Pharmacy3DMap
+            layout={layout3d}
+            zones={sortedZones}
+            medications={medications}
+            highlightedMedication={highlighted3DMedication}
+            onClearHighlight={onClearHighlight}
+            onSelectMedication={onSelectMedication}
+            onPlaceMedicationHere={onPlaceMedicationFrom3D}
+            onUpdateUnitSortingRule={onUpdateUnitSortingRule}
+            onOpenStructureModal={() => setIsStructureModalOpen(true)}
+            isDark={isDark}
+          />
+        </Suspense>
+      ) : (
+        <>
 
       {/* Active "Voir sur le plan" target banner */}
       {highlightedTarget && (
@@ -441,6 +538,17 @@ export function PharmacyPlanView({
           </aside>
         )}
       </div>
+        </>
+      )}
+
+      {/* 3D Structure Adjustment Modal */}
+      <Layout3DStructureModal
+        isOpen={isStructureModalOpen}
+        layout={layout3d}
+        zones={sortedZones}
+        onClose={() => setIsStructureModalOpen(false)}
+        onSave={onUpdateLayout3D}
+      />
     </div>
   );
 }

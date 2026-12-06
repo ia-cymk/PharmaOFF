@@ -3,6 +3,7 @@ import {
   parseAndValidatePharmacyImport,
   type PharmacyStateData,
 } from '../utils/pharmacyStorage';
+import { sanitizePharmacy3DLayout } from '../data/pharmacy3dLayout';
 
 const SYNC_CODE_STORAGE_KEY = 'officinemap-sync-code';
 const DEFAULT_SYNC_CODE = 'mon-officine';
@@ -145,6 +146,10 @@ export async function pullPharmacyState(syncCode?: string): Promise<SyncResult> 
         pharmacyName: parsed.data.pharmacyName || 'Mon Officine',
         zones: parsed.data.zones,
         medications: parsed.data.medications,
+        layout3d: sanitizePharmacy3DLayout(
+          parsed.data.layout3d,
+          new Set(parsed.data.zones.map((z) => z.id))
+        ),
       },
     };
   } catch (err) {
@@ -181,6 +186,7 @@ export async function pushPharmacyState(
           pharmacyName: state.pharmacyName,
           zones: state.zones,
           medications: state.medications,
+          layout3d: state.layout3d,
         },
         updated_at: updatedAt,
       },
@@ -237,6 +243,10 @@ export function subscribeToPharmacySync(
               pharmacyName: parsed.data.pharmacyName || 'Mon Officine',
               zones: parsed.data.zones,
               medications: parsed.data.medications,
+              layout3d: sanitizePharmacy3DLayout(
+                parsed.data.layout3d,
+                new Set(parsed.data.zones.map((z) => z.id))
+              ),
             },
             record.updated_at
           );

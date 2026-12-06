@@ -179,4 +179,41 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     assert.equal(matchShelfIndex(collyresZone, 'Bac 2 · Lettre T'), 1);
     assert.equal(matchShelfIndex(frigoZone, 'Clayette 1 (haut) · Insulines'), 0);
   });
+
+  it('persists and exports/imports layout3d configuration cleanly', () => {
+    const storage = createMemoryStorage();
+    const state = cloneDefaultData();
+    state.layout3d = {
+      ...state.layout3d,
+      parapharmacieDrawers: 4,
+      placardsShelves: 6,
+      units: state.layout3d.units.map((u) =>
+        u.id === 'placard-1-gauche'
+          ? { ...u, name: 'Placard ATB Principal', shelvesCount: 6 }
+          : u.type === 'parapharmacy'
+          ? { ...u, drawersCount: 4 }
+          : u.type === 'aisle_cabinet'
+          ? { ...u, shelvesCount: 6 }
+          : u
+      ),
+    };
+
+    savePharmacyData(state, storage);
+    const reloaded = loadPharmacyData(storage);
+    assert.equal(reloaded.layout3d.parapharmacieDrawers, 4);
+    assert.equal(reloaded.layout3d.placardsShelves, 6);
+    assert.equal(
+      reloaded.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.name,
+      'Placard ATB Principal'
+    );
+
+    const exported = exportPharmacyJson(reloaded);
+    const parsed = parseAndValidatePharmacyImport(exported);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.equal(parsed.data.layout3d?.parapharmacieDrawers, 4);
+      assert.equal(parsed.data.layout3d?.placardsShelves, 6);
+    }
+  });
 });
+

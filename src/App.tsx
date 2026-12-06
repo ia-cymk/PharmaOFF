@@ -22,7 +22,13 @@ import { MedicationDetailContent, MobileMedicationSheet } from './components/Med
 import { FallbackRules } from './components/FallbackRules';
 import { CounselingView } from './components/CounselingView';
 import { BottomNav, type AppTab } from './components/BottomNav';
-import { PharmacyPlanView, type PlanHighlightTarget } from './components/PharmacyPlanView';
+import {
+  PharmacyPlanView,
+  type PlanHighlightTarget,
+  type PlanViewMode,
+} from './components/PharmacyPlanView';
+import type { PlaceMedication3DPrefill } from './components/Pharmacy3DMap';
+import type { Pharmacy3DLayoutConfig } from './data/pharmacy3dLayout';
 import { SettingsPlanView } from './components/SettingsPlanView';
 import { MedicationFormModal } from './components/MedicationFormModal';
 import { ZoneFormModal } from './components/ZoneFormModal';
@@ -43,9 +49,10 @@ export default function App() {
     loadPharmacyData()
   );
 
-  const { pharmacyName, zones, medications } = pharmacyData;
+  const { pharmacyName, zones, medications, layout3d } = pharmacyData;
 
   const [activeTab, setActiveTab] = useState<AppTab>('search');
+  const [planViewMode, setPlanViewMode] = useState<PlanViewMode>('2d');
   const [query, setQuery] = useState('');
   const [activeZoneId, setActiveZoneId] = useState<string>('all');
   const [selectedMedId, setSelectedMedId] = useState<string>(
@@ -55,9 +62,10 @@ export default function App() {
   const [sheetMed, setSheetMed] = useState<Medication | null>(null);
   const [fallbackZoneId, setFallbackZoneId] = useState<string | null>(null);
 
-  // Plan highlight state ("Voir sur le plan")
+  // Plan highlight state ("Voir sur le plan" 2D + "Voir en 3D")
   const [highlightedTarget, setHighlightedTarget] =
     useState<PlanHighlightTarget | null>(null);
+  const [highlighted3DMedId, setHighlighted3DMedId] = useState<string | null>(null);
 
   // Quick-add / edit medication modal state
   const [isMedFormOpen, setIsMedFormOpen] = useState(false);
@@ -65,6 +73,8 @@ export default function App() {
   const [medFormDefaultZoneId, setMedFormDefaultZoneId] = useState<string | undefined>(
     undefined
   );
+  const [medForm3DPrefill, setMedForm3DPrefill] =
+    useState<PlaceMedication3DPrefill | null>(null);
 
   // Add / edit zone modal state
   const [isZoneFormOpen, setIsZoneFormOpen] = useState(false);
@@ -289,22 +299,60 @@ export default function App() {
       medicationName: medication.nomCommercial,
       emplacementExact: medication.emplacementExact,
     });
+    setHighlighted3DMedId(null);
+    setPlanViewMode('2d');
+    setSheetMed(null);
+    setActiveTab('plan');
+  };
+
+  const handleViewIn3D = (medication: Medication) => {
+    setHighlighted3DMedId(medication.id);
+    setHighlightedTarget(null);
+    setPlanViewMode('3d');
     setSheetMed(null);
     setActiveTab('plan');
   };
 
   const handleOpenQuickAdd = (defaultZoneId?: string) => {
     setEditingMed(null);
+    setMedForm3DPrefill(null);
     setMedFormDefaultZoneId(
       defaultZoneId ?? (activeZoneId !== 'all' ? activeZoneId : undefined)
     );
     setIsMedFormOpen(true);
   };
 
+  const handlePlaceMedicationFrom3D = (prefill: PlaceMedication3DPrefill) => {
+    setEditingMed(null);
+    setMedForm3DPrefill(prefill);
+    setMedFormDefaultZoneId(prefill.zoneId);
+    setIsMedFormOpen(true);
+  };
+
   const handleOpenEditMedication = (medication: Medication) => {
     setEditingMed(medication);
+    setMedForm3DPrefill(null);
     setMedFormDefaultZoneId(medication.zoneId);
     setIsMedFormOpen(true);
+  };
+
+  const handleUpdateLayout3D = (nextLayout: Pharmacy3DLayoutConfig) => {
+    setPharmacyData((curr) => ({
+      ...curr,
+      layout3d: nextLayout,
+    }));
+  };
+
+  const handleUpdateUnitSortingRule = (unitId: string, nextRule: string) => {
+    setPharmacyData((curr) => ({
+      ...curr,
+      layout3d: {
+        ...curr.layout3d,
+        units: curr.layout3d.units.map((u) =>
+          u.id === unitId ? { ...u, sortingRule: nextRule } : u
+        ),
+      },
+    }));
   };
 
   const handleSaveMedication = (
@@ -360,6 +408,7 @@ export default function App() {
 
     setIsMedFormOpen(false);
     setEditingMed(null);
+    setMedForm3DPrefill(null);
   };
 
   const handleDeleteMedication = (medicationId: string) => {
@@ -371,6 +420,9 @@ export default function App() {
     if (overrideDesktopMed?.id === medicationId) setOverrideDesktopMed(null);
     if (highlightedTarget?.medicationId === medicationId) {
       setHighlightedTarget(null);
+    }
+    if (highlighted3DMedId === medicationId) {
+      setHighlighted3DMedId(null);
     }
   };
 
@@ -418,10 +470,12 @@ export default function App() {
       pharmacyName: result.pharmacyName,
       zones: result.zones,
       medications: result.medications,
+      layout3d: result.layout3d,
     });
     setActiveZoneId('all');
     setOverrideDesktopMed(null);
     setHighlightedTarget(null);
+    setHighlighted3DMedId(null);
     if (result.medications[0]) {
       setSelectedMedId(result.medications[0].id);
     }
@@ -436,10 +490,14 @@ export default function App() {
     setQuery('');
     setOverrideDesktopMed(null);
     setHighlightedTarget(null);
+    setHighlighted3DMedId(null);
     setSelectedMedId(defaults.medications[0]?.id ?? '');
   };
 
   const activeZone = activeZoneId === 'all' ? null : zonesById[activeZoneId] ?? null;
+  const highlighted3DMedication = highlighted3DMedId
+    ? medicationsById[highlighted3DMedId] ?? null
+    : null;
 
   return (
     <div className="min-h-dvh bg-[#F4F6F8] pb-24 text-slate-900 transition-colors dark:bg-[#0B111A] dark:text-slate-100">
@@ -548,6 +606,7 @@ export default function App() {
                         zone={zone}
                         isSelected={activeDesktopMed?.id === medication.id}
                         onSelect={handleSelectMedication}
+                        onViewIn3D={handleViewIn3D}
                       />
                     );
                   })}
@@ -565,6 +624,7 @@ export default function App() {
                       zonesById={zonesById}
                       onSelectMedication={handleSelectEquivalentOnDesktop}
                       onViewOnPlan={handleViewOnPlan}
+                      onViewIn3D={handleViewIn3D}
                       onEdit={handleOpenEditMedication}
                       onDelete={handleDeleteMedication}
                     />
@@ -600,10 +660,20 @@ export default function App() {
             pharmacyName={pharmacyName}
             zones={sortedZones}
             medications={medications}
+            layout3d={layout3d}
+            viewMode={planViewMode}
+            onChangeViewMode={setPlanViewMode}
             highlightedTarget={highlightedTarget}
-            onClearHighlight={() => setHighlightedTarget(null)}
+            highlighted3DMedication={highlighted3DMedication}
+            onClearHighlight={() => {
+              setHighlightedTarget(null);
+              setHighlighted3DMedId(null);
+            }}
             onSelectMedication={(med) => setSheetMed(med)}
             onAddMedicationInZone={(zoneId) => handleOpenQuickAdd(zoneId)}
+            onPlaceMedicationFrom3D={handlePlaceMedicationFrom3D}
+            onUpdateLayout3D={handleUpdateLayout3D}
+            onUpdateUnitSortingRule={handleUpdateUnitSortingRule}
             onEditZone={(zone) => {
               setEditingZone(zone);
               setIsZoneFormOpen(true);
@@ -612,6 +682,7 @@ export default function App() {
               setEditingZone(null);
               setIsZoneFormOpen(true);
             }}
+            isDark={isDark}
           />
         </main>
       )}
@@ -622,6 +693,7 @@ export default function App() {
             pharmacyName={pharmacyName}
             zones={sortedZones}
             medications={medications}
+            layout3d={layout3d}
             countsByZone={countsByZone}
             syncCode={syncCode}
             isCloudConfigured={cloudConfigured}
@@ -665,7 +737,7 @@ export default function App() {
       <OfflineIndicator />
 
       {/* Floating '+' Quick-Add Button */}
-      {activeTab !== 'settings' && (
+      {activeTab !== 'settings' && !(activeTab === 'plan' && planViewMode === '3d') && (
         <button
           type="button"
           onClick={() => handleOpenQuickAdd()}
@@ -685,6 +757,7 @@ export default function App() {
         zonesById={zonesById}
         onSelectMedication={(med) => setSheetMed(med)}
         onViewOnPlan={handleViewOnPlan}
+        onViewIn3D={handleViewIn3D}
         onEdit={handleOpenEditMedication}
         onDelete={handleDeleteMedication}
         onClose={() => setSheetMed(null)}
@@ -697,9 +770,11 @@ export default function App() {
         zones={sortedZones}
         initialMedication={editingMed}
         defaultZoneId={medFormDefaultZoneId}
+        default3DPrefill={medForm3DPrefill}
         onClose={() => {
           setIsMedFormOpen(false);
           setEditingMed(null);
+          setMedForm3DPrefill(null);
         }}
         onSave={handleSaveMedication}
       />

@@ -8,12 +8,14 @@ import type {
   Zone,
 } from '../data/pharmacyData';
 import type { QuickMedicationInput } from '../utils/pharmacyStorage';
+import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
 
 interface MedicationFormModalProps {
   isOpen: boolean;
   zones: Zone[];
   initialMedication: Medication | null;
   defaultZoneId?: string;
+  default3DPrefill?: PlaceMedication3DPrefill | null;
   onClose: () => void;
   onSave: (input: QuickMedicationInput, existingId?: string) => void;
 }
@@ -23,14 +25,17 @@ export function MedicationFormModal({
   zones,
   initialMedication,
   defaultZoneId,
+  default3DPrefill,
   onClose,
   onSave,
 }: MedicationFormModalProps) {
   const isEditing = Boolean(initialMedication);
   const sortedZones = [...zones].sort((a, b) => a.ordre - b.ordre);
-  const fallbackZone = defaultZoneId && zones.some((z) => z.id === defaultZoneId)
-    ? defaultZoneId
-    : sortedZones[0]?.id ?? 'general-az';
+  const preferredZoneId = default3DPrefill?.zoneId ?? defaultZoneId;
+  const fallbackZone =
+    preferredZoneId && zones.some((z) => z.id === preferredZoneId)
+      ? preferredZoneId
+      : sortedZones[0]?.id ?? 'general-az';
 
   const [nomCommercial, setNomCommercial] = useState('');
   const [dci, setDci] = useState('');
@@ -88,7 +93,7 @@ export function MedicationFormModal({
       setNomCommercial('');
       setDci('');
       setZoneId(fallbackZone);
-      setEmplacementExact('');
+      setEmplacementExact(default3DPrefill?.emplacementExact ?? '');
       setNoteRapide('');
       setDosage('');
       setFormeGalenique('');
@@ -104,7 +109,7 @@ export function MedicationFormModal({
       setPhraseDarija('');
       setShowAdvanced(false);
     }
-  }, [isOpen, initialMedication, fallbackZone]);
+  }, [isOpen, initialMedication, fallbackZone, default3DPrefill]);
 
   if (!isOpen) return null;
 
@@ -142,6 +147,15 @@ export function MedicationFormModal({
         classeTherapeutique: classeTherapeutique.trim() || undefined,
         zoneId,
         emplacementExact: emplacementExact.trim(),
+        furniture3dId: initialMedication
+          ? initialMedication.furniture3dId
+          : default3DPrefill?.furniture3dId,
+        compartmentType: initialMedication
+          ? initialMedication.compartmentType
+          : default3DPrefill?.compartmentType,
+        compartmentIndex: initialMedication
+          ? initialMedication.compartmentIndex
+          : default3DPrefill?.compartmentIndex,
         noteRapide: noteRapide.trim() || undefined,
         momentPrise,
         frigo,
