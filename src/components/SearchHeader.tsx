@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { Map, Moon, Search, Sun, X } from 'lucide-react';
+import { Map, Moon, Pill, Search, Sun, X } from 'lucide-react';
 
 interface SearchHeaderProps {
   query: string;
@@ -30,9 +30,7 @@ export function SearchHeader({
               aria-hidden="true"
               className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#047857] text-white"
             >
-              <svg viewBox="0 0 24 24" className="h-4 w-4 fill-current" aria-hidden="true">
-                <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3z" />
-              </svg>
+              <Pill className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" />
             </span>
             <span className="text-lg font-extrabold tracking-tight text-slate-950 whitespace-nowrap dark:text-white">
               OfficineMap
