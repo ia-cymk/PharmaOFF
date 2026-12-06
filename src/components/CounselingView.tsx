@@ -9,10 +9,12 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import type { CounterMotive } from '../data/counselingData';
-import { MEDICATIONS_BY_ID, ZONES_BY_ID, type Medication } from '../data/pharmacyData';
+import type { Medication, Zone } from '../data/pharmacyData';
 
 interface CounselingViewProps {
   motives: CounterMotive[];
+  medicationsById: Record<string, Medication>;
+  zonesById: Record<string, Zone>;
   selectedMotiveId: string;
   showMobileDetail: boolean;
   onSelectMotive: (motiveId: string) => void;
@@ -22,9 +24,13 @@ interface CounselingViewProps {
 
 function MotiveProtocol({
   motive,
+  medicationsById,
+  zonesById,
   onOpenMedication,
 }: {
   motive: CounterMotive;
+  medicationsById: Record<string, Medication>;
+  zonesById: Record<string, Zone>;
   onOpenMedication: (medication: Medication) => void;
 }) {
   return (
@@ -96,9 +102,9 @@ function MotiveProtocol({
         </div>
         <div className="space-y-2.5">
           {motive.optionsDelivrance.map((option) => {
-            const med = MEDICATIONS_BY_ID[option.medicationId];
+            const med = medicationsById[option.medicationId];
             if (!med) return null;
-            const zone = ZONES_BY_ID[med.zoneId];
+            const zone = zonesById[med.zoneId];
 
             return (
               <button
@@ -181,6 +187,8 @@ function MotiveProtocol({
 
 export function CounselingView({
   motives,
+  medicationsById,
+  zonesById,
   selectedMotiveId,
   showMobileDetail,
   onSelectMotive,
@@ -271,6 +279,8 @@ export function CounselingView({
           {activeMotive && (
             <MotiveProtocol
               motive={activeMotive}
+              medicationsById={medicationsById}
+              zonesById={zonesById}
               onOpenMedication={onOpenMedication}
             />
           )}

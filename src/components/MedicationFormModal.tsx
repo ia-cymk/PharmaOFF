@@ -1,0 +1,587 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Check, ChevronDown, ChevronUp, Plus, Save, X } from 'lucide-react';
+import type {
+  Medication,
+  MomentPrise,
+  StatutGrossesse,
+  StatutOrdonnance,
+  Zone,
+} from '../data/pharmacyData';
+import type { QuickMedicationInput } from '../utils/pharmacyStorage';
+
+interface MedicationFormModalProps {
+  isOpen: boolean;
+  zones: Zone[];
+  initialMedication: Medication | null;
+  defaultZoneId?: string;
+  onClose: () => void;
+  onSave: (input: QuickMedicationInput, existingId?: string) => void;
+}
+
+export function MedicationFormModal({
+  isOpen,
+  zones,
+  initialMedication,
+  defaultZoneId,
+  onClose,
+  onSave,
+}: MedicationFormModalProps) {
+  const isEditing = Boolean(initialMedication);
+  const sortedZones = [...zones].sort((a, b) => a.ordre - b.ordre);
+  const fallbackZone = defaultZoneId && zones.some((z) => z.id === defaultZoneId)
+    ? defaultZoneId
+    : sortedZones[0]?.id ?? 'general-az';
+
+  const [nomCommercial, setNomCommercial] = useState('');
+  const [dci, setDci] = useState('');
+  const [zoneId, setZoneId] = useState(fallbackZone);
+  const [emplacementExact, setEmplacementExact] = useState('');
+  const [noteRapide, setNoteRapide] = useState('');
+
+  // Optional advanced counseling details
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [dosage, setDosage] = useState('');
+  const [formeGalenique, setFormeGalenique] = useState('');
+  const [classeTherapeutique, setClasseTherapeutique] = useState('');
+  const [momentPrise, setMomentPrise] = useState<MomentPrise>('Indifférent');
+  const [frigo, setFrigo] = useState(false);
+  const [grossesse, setGrossesse] = useState<StatutGrossesse>('Prudence');
+  const [ordonnance, setOrdonnance] = useState<StatutOrdonnance>('Conseil / Libre');
+  const [posologie, setPosologie] = useState('');
+  const [dureeEtRegles, setDureeEtRegles] = useState('');
+  const [effetsIndesirables, setEffetsIndesirables] = useState('');
+  const [phraseFr, setPhraseFr] = useState('');
+  const [phraseDarija, setPhraseDarija] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setErrorMsg(null);
+    if (initialMedication) {
+      setNomCommercial(initialMedication.nomCommercial);
+      setDci(initialMedication.dci === 'Non précisée' ? '' : initialMedication.dci);
+      setZoneId(initialMedication.zoneId);
+      setEmplacementExact(initialMedication.emplacementExact);
+      setNoteRapide(initialMedication.regleParticuliere ?? '');
+      setDosage(initialMedication.dosage === 'Standard' ? '' : initialMedication.dosage);
+      setFormeGalenique(
+        initialMedication.formeGalenique === 'Spécialité'
+          ? ''
+          : initialMedication.formeGalenique
+      );
+      setClasseTherapeutique(
+        initialMedication.classeTherapeutique === 'Officine'
+          ? ''
+          : initialMedication.classeTherapeutique
+      );
+      setMomentPrise(initialMedication.momentPrise);
+      setFrigo(initialMedication.frigo);
+      setGrossesse(initialMedication.grossesse);
+      setOrdonnance(initialMedication.ordonnance);
+      setPosologie(initialMedication.posologie);
+      setDureeEtRegles(initialMedication.dureeEtRegles);
+      setEffetsIndesirables(initialMedication.effetsIndesirables);
+      setPhraseFr(initialMedication.phraseComptoir.fr);
+      setPhraseDarija(initialMedication.phraseComptoir.darija);
+      setShowAdvanced(false);
+    } else {
+      setNomCommercial('');
+      setDci('');
+      setZoneId(fallbackZone);
+      setEmplacementExact('');
+      setNoteRapide('');
+      setDosage('');
+      setFormeGalenique('');
+      setClasseTherapeutique('');
+      setMomentPrise('Indifférent');
+      setFrigo(fallbackZone === 'frigo');
+      setGrossesse('Prudence');
+      setOrdonnance('Conseil / Libre');
+      setPosologie('');
+      setDureeEtRegles('');
+      setEffetsIndesirables('');
+      setPhraseFr('');
+      setPhraseDarija('');
+      setShowAdvanced(false);
+    }
+  }, [isOpen, initialMedication, fallbackZone]);
+
+  if (!isOpen) return null;
+
+  const selectedZone = sortedZones.find((z) => z.id === zoneId) ?? sortedZones[0];
+
+  const handleSelectZone = (nextZone: Zone) => {
+    setZoneId(nextZone.id);
+    if (!isEditing && nextZone.id === 'frigo') {
+      setFrigo(true);
+    }
+  };
+
+  const handleApplyShelfSuggestion = (shelfLabel: string) => {
+    // Extract short prefix like "Étagère 2" or "Tiroir 1" or "Bac 2" before ":"
+    const shortPart = shelfLabel.split(':')[0]?.trim() || shelfLabel.trim();
+    const initialLetter = nomCommercial.trim().charAt(0).toUpperCase();
+    const suggestion = initialLetter ? `${shortPart} · Lettre ${initialLetter}` : shortPart;
+    setEmplacementExact(suggestion);
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!nomCommercial.trim()) {
+      setErrorMsg('Le nom commercial est obligatoire.');
+      return;
+    }
+
+    onSave(
+      {
+        id: initialMedication?.id,
+        nomCommercial: nomCommercial.trim(),
+        dci: dci.trim() || undefined,
+        dosage: dosage.trim() || undefined,
+        formeGalenique: formeGalenique.trim() || undefined,
+        classeTherapeutique: classeTherapeutique.trim() || undefined,
+        zoneId,
+        emplacementExact: emplacementExact.trim(),
+        noteRapide: noteRapide.trim() || undefined,
+        momentPrise,
+        frigo,
+        grossesse,
+        ordonnance,
+        posologie: posologie.trim() || undefined,
+        dureeEtRegles: dureeEtRegles.trim() || undefined,
+        effetsIndesirables: effetsIndesirables.trim() || undefined,
+        phraseFr: phraseFr.trim() || undefined,
+        phraseDarija: phraseDarija.trim() || undefined,
+      },
+      initialMedication?.id
+    );
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEditing ? `Modifier ${initialMedication?.nomCommercial}` : 'Ajout rapide d’un médicament'}
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/60 backdrop-blur-xs sm:items-center sm:p-4"
+    >
+      <button
+        type="button"
+        aria-label="Fermer la fenêtre"
+        onClick={onClose}
+        className="absolute inset-0 cursor-default"
+      />
+
+      <form
+        onSubmit={handleSubmit}
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B] sm:rounded-3xl"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <div className="min-w-0">
+            <h2 className="text-lg font-extrabold tracking-tight text-slate-950 dark:text-white">
+              {isEditing ? 'Modifier le médicament' : 'Ajout rapide (10 secondes)'}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {isEditing
+                ? 'Mettez à jour son emplacement ou ses conseils au comptoir.'
+                : 'Enregistré immédiatement sur cet appareil.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fermer le formulaire"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <X className="h-5 w-5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="space-y-4 overflow-y-auto p-5">
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-sm font-semibold text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-100"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Nom commercial */}
+          <div>
+            <label
+              htmlFor="med-nom-commercial"
+              className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300"
+            >
+              Nom commercial <span className="text-rose-600">*</span>
+            </label>
+            <input
+              id="med-nom-commercial"
+              type="text"
+              required
+              autoFocus={!isEditing}
+              value={nomCommercial}
+              onChange={(e) => setNomCommercial(e.target.value)}
+              placeholder="Ex : Doliprane 1000, Clamyde, Dexeryl..."
+              className="h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3.5 text-base font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-400"
+            />
+          </div>
+
+          {/* DCI (optionnelle) */}
+          <div>
+            <label
+              htmlFor="med-dci"
+              className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300"
+            >
+              DCI / Molécule <span className="font-normal text-slate-500">(optionnelle)</span>
+            </label>
+            <input
+              id="med-dci"
+              type="text"
+              value={dci}
+              onChange={(e) => setDci(e.target.value)}
+              placeholder="Ex : Paracétamol, Amoxicilline..."
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-950 placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-400"
+            />
+          </div>
+
+          {/* Zone selection via colored buttons */}
+          <div>
+            <span className="mb-2 block text-xs font-bold text-slate-700 dark:text-slate-300">
+              Zone de rangement <span className="text-rose-600">*</span>
+            </span>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {sortedZones.map((zone) => {
+                const isSelected = zone.id === zoneId;
+                return (
+                  <button
+                    key={zone.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectZone(zone)}
+                    className={`flex min-h-[46px] items-center justify-between gap-2 rounded-xl border-2 px-3 py-2 text-left text-xs font-bold transition-all active:scale-[0.98] ${
+                      isSelected
+                        ? 'border-slate-950 bg-slate-50 text-slate-950 shadow-xs dark:border-white dark:bg-slate-800 dark:text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="h-3.5 w-3.5 shrink-0 rounded-sm"
+                        style={{ backgroundColor: zone.couleur }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{zone.nomCourt}</span>
+                    </span>
+                    {isSelected && (
+                      <Check
+                        className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Étagère / Tiroir + clickable shelf suggestions */}
+          <div>
+            <label
+              htmlFor="med-emplacement"
+              className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300"
+            >
+              Étagère / Tiroir exact
+            </label>
+            <input
+              id="med-emplacement"
+              type="text"
+              value={emplacementExact}
+              onChange={(e) => setEmplacementExact(e.target.value)}
+              placeholder={
+                selectedZone
+                  ? `Ex : ${selectedZone.etageres[0]?.split(':')[0]?.trim() || 'Étagère 1'} · Lettre ${nomCommercial.trim().charAt(0).toUpperCase() || 'A'}`
+                  : 'Ex : Étagère 2 · Lettre C'
+              }
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm font-semibold text-slate-950 placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-400"
+            />
+            {selectedZone && selectedZone.etageres.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {selectedZone.etageres.slice(0, 5).map((shelf) => {
+                  const shortLabel = shelf.split(':')[0]?.trim() || shelf;
+                  return (
+                    <button
+                      key={shelf}
+                      type="button"
+                      onClick={() => handleApplyShelfSuggestion(shelf)}
+                      className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      {shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Note rapide */}
+          <div>
+            <label
+              htmlFor="med-note-rapide"
+              className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300"
+            >
+              Note rapide au comptoir{' '}
+              <span className="font-normal text-slate-500">(optionnelle)</span>
+            </label>
+            <input
+              id="med-note-rapide"
+              type="text"
+              value={noteRapide}
+              onChange={(e) => setNoteRapide(e.target.value)}
+              placeholder="Ex : Au frigo, ordonnance obligatoire, agiter avant emploi..."
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-950 placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-400"
+            />
+          </div>
+
+          {/* Expandable advanced section */}
+          <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+            <button
+              type="button"
+              aria-expanded={showAdvanced}
+              onClick={() => setShowAdvanced((prev) => !prev)}
+              className="flex min-h-[44px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              <span>Détails comptoir & posologie (optionnel)</span>
+              {showAdvanced ? (
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-3 space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="med-dosage"
+                      className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                    >
+                      Dosage
+                    </label>
+                    <input
+                      id="med-dosage"
+                      type="text"
+                      value={dosage}
+                      onChange={(e) => setDosage(e.target.value)}
+                      placeholder="Ex : 500 mg"
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="med-forme"
+                      className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                    >
+                      Forme galénique
+                    </label>
+                    <input
+                      id="med-forme"
+                      type="text"
+                      value={formeGalenique}
+                      onChange={(e) => setFormeGalenique(e.target.value)}
+                      placeholder="Ex : Comprimé, Sirop..."
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="med-classe"
+                    className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                  >
+                    Classe thérapeutique
+                  </label>
+                  <input
+                    id="med-classe"
+                    type="text"
+                    value={classeTherapeutique}
+                    onChange={(e) => setClasseTherapeutique(e.target.value)}
+                    placeholder="Ex : Antalgique, Antibiotique..."
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="med-moment"
+                      className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                    >
+                      Moment de prise
+                    </label>
+                    <select
+                      id="med-moment"
+                      value={momentPrise}
+                      onChange={(e) => setMomentPrise(e.target.value as MomentPrise)}
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    >
+                      <option value="Indifférent">Indifférent</option>
+                      <option value="À jeun">À jeun</option>
+                      <option value="Pendant repas">Pendant repas</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="med-grossesse"
+                      className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                    >
+                      Grossesse
+                    </label>
+                    <select
+                      id="med-grossesse"
+                      value={grossesse}
+                      onChange={(e) => setGrossesse(e.target.value as StatutGrossesse)}
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    >
+                      <option value="Autorisé">Autorisé</option>
+                      <option value="Prudence">Prudence</option>
+                      <option value="Contre-indiqué">Contre-indiqué</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="med-ordonnance"
+                      className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                    >
+                      Délivrance
+                    </label>
+                    <select
+                      id="med-ordonnance"
+                      value={ordonnance}
+                      onChange={(e) => setOrdonnance(e.target.value as StatutOrdonnance)}
+                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    >
+                      <option value="Conseil / Libre">Conseil / Libre</option>
+                      <option value="Ordonnance obligatoire">Ordonnance obligatoire</option>
+                      <option value="Ordonnance / Tableau A">Ordonnance / Tableau A</option>
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex min-h-[40px] cursor-pointer items-center gap-2.5 text-xs font-bold text-slate-800 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={frigo}
+                    onChange={(e) => setFrigo(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#047857] focus:ring-[#047857]"
+                  />
+                  <span>Conservation au réfrigérateur (2°C – 8°C)</span>
+                </label>
+
+                <div>
+                  <label
+                    htmlFor="med-posologie"
+                    className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                  >
+                    Posologie usuelle
+                  </label>
+                  <textarea
+                    id="med-posologie"
+                    rows={2}
+                    value={posologie}
+                    onChange={(e) => setPosologie(e.target.value)}
+                    placeholder="Adulte / Enfant..."
+                    className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="med-duree"
+                    className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                  >
+                    Durée & règles de prise
+                  </label>
+                  <textarea
+                    id="med-duree"
+                    rows={2}
+                    value={dureeEtRegles}
+                    onChange={(e) => setDureeEtRegles(e.target.value)}
+                    placeholder="Ex : Finir toute la boîte, agiter avant emploi..."
+                    className="w-full rounded-lg border border-slate-300 bg-white p-2.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="med-phrase-fr"
+                    className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                  >
+                    Phrase comptoir (FR)
+                  </label>
+                  <input
+                    id="med-phrase-fr"
+                    type="text"
+                    value={phraseFr}
+                    onChange={(e) => setPhraseFr(e.target.value)}
+                    placeholder="Formulation prête à dire au patient..."
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="med-phrase-darija"
+                    className="mb-1 block text-[11px] font-bold text-slate-600 dark:text-slate-400"
+                  >
+                    Phrase comptoir (Darija)
+                  </label>
+                  <input
+                    id="med-phrase-darija"
+                    type="text"
+                    value={phraseDarija}
+                    onChange={(e) => setPhraseDarija(e.target.value)}
+                    placeholder="Ex : Khoud 7ebba m3a l-makla..."
+                    className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Bottom Action Footer */}
+        <div className="flex items-center gap-2.5 border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131C2B]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-12 flex-1 items-center justify-center rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            Annuler
+          </button>
+          <button
+            type="submit"
+            className="flex h-12 flex-[1.6] items-center justify-center gap-2 rounded-xl bg-[#047857] text-sm font-bold text-white transition-transform hover:bg-[#065F46] active:scale-[0.98]"
+          >
+            {isEditing ? (
+              <>
+                <Save className="h-4 w-4" aria-hidden="true" />
+                <span>Mettre à jour</span>
+              </>
+            ) : (
+              <>
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Enregistrer</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

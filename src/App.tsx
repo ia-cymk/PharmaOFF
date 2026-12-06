@@ -1,31 +1,70 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass } from 'lucide-react';
-import { MEDICATIONS, ZONES, ZONES_BY_ID, type Medication } from './data/pharmacyData';
+import { Compass, Plus } from 'lucide-react';
+import type { Medication, Zone } from './data/pharmacyData';
 import { COUNTER_MOTIVES } from './data/counselingData';
 import { searchMedications } from './utils/fuzzySearch';
+import {
+  cloneDefaultData,
+  createQuickMedication,
+  loadPharmacyData,
+  matchShelfIndex,
+  mergePharmacyData,
+  parseAndValidatePharmacyImport,
+  savePharmacyData,
+  type ImportStats,
+  type PharmacyStateData,
+  type QuickMedicationInput,
+} from './utils/pharmacyStorage';
 import { SearchHeader } from './components/SearchHeader';
 import { QuickFilters } from './components/QuickFilters';
 import { MedicationCard } from './components/MedicationCard';
 import { MedicationDetailContent, MobileMedicationSheet } from './components/MedicationDetail';
 import { FallbackRules } from './components/FallbackRules';
-import { ZonesModal } from './components/ZonesModal';
 import { CounselingView } from './components/CounselingView';
 import { BottomNav, type AppTab } from './components/BottomNav';
+import { PharmacyPlanView, type PlanHighlightTarget } from './components/PharmacyPlanView';
+import { SettingsPlanView } from './components/SettingsPlanView';
+import { MedicationFormModal } from './components/MedicationFormModal';
+import { ZoneFormModal } from './components/ZoneFormModal';
 
 const THEME_STORAGE_KEY = 'officinemap-theme';
 
 export default function App() {
+  const [pharmacyData, setPharmacyData] = useState<PharmacyStateData>(() =>
+    loadPharmacyData()
+  );
+
+  const { pharmacyName, zones, medications } = pharmacyData;
+
   const [activeTab, setActiveTab] = useState<AppTab>('search');
   const [query, setQuery] = useState('');
   const [activeZoneId, setActiveZoneId] = useState<string>('all');
-  const [selectedMedId, setSelectedMedId] = useState<string>(MEDICATIONS[0].id);
+  const [selectedMedId, setSelectedMedId] = useState<string>(
+    () => medications[0]?.id ?? ''
+  );
   const [overrideDesktopMed, setOverrideDesktopMed] = useState<Medication | null>(null);
   const [sheetMed, setSheetMed] = useState<Medication | null>(null);
   const [fallbackZoneId, setFallbackZoneId] = useState<string | null>(null);
-  const [isZonesModalOpen, setIsZonesModalOpen] = useState(false);
+
+  // Plan highlight state ("Voir sur le plan")
+  const [highlightedTarget, setHighlightedTarget] =
+    useState<PlanHighlightTarget | null>(null);
+
+  // Quick-add / edit medication modal state
+  const [isMedFormOpen, setIsMedFormOpen] = useState(false);
+  const [editingMed, setEditingMed] = useState<Medication | null>(null);
+  const [medFormDefaultZoneId, setMedFormDefaultZoneId] = useState<string | undefined>(
+    undefined
+  );
+
+  // Add / edit zone modal state
+  const [isZoneFormOpen, setIsZoneFormOpen] = useState(false);
+  const [editingZone, setEditingZone] = useState<Zone | null>(null);
 
   // Counseling tab state
-  const [selectedMotiveId, setSelectedMotiveId] = useState<string>(COUNTER_MOTIVES[0].id);
+  const [selectedMotiveId, setSelectedMotiveId] = useState<string>(
+    COUNTER_MOTIVES[0].id
+  );
   const [showMobileCounselingDetail, setShowMobileCounselingDetail] = useState(false);
 
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -39,6 +78,11 @@ export default function App() {
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Persist pharmacy data to localStorage whenever zones, medications, or name change
+  useEffect(() => {
+    savePharmacyData(pharmacyData);
+  }, [pharmacyData]);
+
   // Sync Tailwind v4 dark class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -50,16 +94,20 @@ export default function App() {
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
     } catch {
-      // Ignore storage errors in restricted contexts
+      // Ignore storage errors
     }
   }, [isDark]);
 
-  // Global keyboard shortcuts: '/' focuses search instantly, 'Escape' closes modals or clears query
+  // Global keyboard shortcuts: '/' focuses search, 'Escape' closes modals or clears query
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (isZonesModalOpen) {
-          setIsZonesModalOpen(false);
+        if (isMedFormOpen) {
+          setIsMedFormOpen(false);
+          return;
+        }
+        if (isZoneFormOpen) {
+          setIsZoneFormOpen(false);
           return;
         }
         if (sheetMed) {
@@ -77,6 +125,8 @@ export default function App() {
       if (
         event.key === '/' &&
         activeTab === 'search' &&
+        !isMedFormOpen &&
+        !isZoneFormOpen &&
         document.activeElement?.tagName !== 'INPUT' &&
         document.activeElement?.tagName !== 'TEXTAREA'
       ) {
@@ -87,35 +137,52 @@ export default function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTab, isZonesModalOpen, sheetMed, query]);
+  }, [activeTab, isMedFormOpen, isZoneFormOpen, sheetMed, query]);
+
+  const sortedZones = useMemo(
+    () => [...zones].sort((a, b) => a.ordre - b.ordre),
+    [zones]
+  );
+
+  const zonesById = useMemo(
+    () => Object.fromEntries(sortedZones.map((z) => [z.id, z])),
+    [sortedZones]
+  );
+
+  const medicationsById = useMemo(
+    () => Object.fromEntries(medications.map((m) => [m.id, m])),
+    [medications]
+  );
 
   // Precompute medication counts per zone
   const countsByZone = useMemo(() => {
-    return MEDICATIONS.reduce<Record<string, number>>((acc, med) => {
+    return medications.reduce<Record<string, number>>((acc, med) => {
       acc[med.zoneId] = (acc[med.zoneId] ?? 0) + 1;
       return acc;
     }, {});
-  }, []);
+  }, [medications]);
 
   // Instant fuzzy search results
   const matches = useMemo(
-    () => searchMedications(MEDICATIONS, query, activeZoneId),
-    [query, activeZoneId]
+    () => searchMedications(medications, query, activeZoneId),
+    [medications, query, activeZoneId]
   );
 
   // Check if query matches medications in OTHER zones when a specific zone filter yields 0 results
   const hasOtherZoneMatches = useMemo(() => {
     if (activeZoneId === 'all' || matches.length > 0 || !query.trim()) return false;
-    return searchMedications(MEDICATIONS, query, 'all').length > 0;
-  }, [activeZoneId, matches.length, query]);
+    return searchMedications(medications, query, 'all').length > 0;
+  }, [medications, activeZoneId, matches.length, query]);
 
   // Active medication for desktop side panel
   const activeDesktopMed: Medication | null = useMemo(() => {
-    if (overrideDesktopMed) return overrideDesktopMed;
+    if (overrideDesktopMed) {
+      return medicationsById[overrideDesktopMed.id] ?? null;
+    }
     if (matches.length === 0) return null;
     const found = matches.find((m) => m.medication.id === selectedMedId);
     return found ? found.medication : matches[0].medication;
-  }, [matches, overrideDesktopMed, selectedMedId]);
+  }, [matches, overrideDesktopMed, selectedMedId, medicationsById]);
 
   const handleQueryChange = (value: string) => {
     setQuery(value);
@@ -135,7 +202,6 @@ export default function App() {
   const handleSelectMedication = (medication: Medication) => {
     setSelectedMedId(medication.id);
     setOverrideDesktopMed(null);
-    // Open bottom sheet on viewports smaller than lg (1024px)
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setSheetMed(medication);
     }
@@ -146,15 +212,6 @@ export default function App() {
     setOverrideDesktopMed(medication);
   };
 
-  const handleJumpToZone = (zoneId: string) => {
-    setActiveTab('search');
-    setActiveZoneId(zoneId);
-    setQuery('');
-    setFallbackZoneId(null);
-    setOverrideDesktopMed(null);
-    setIsZonesModalOpen(false);
-  };
-
   const handleTabChange = (tab: AppTab) => {
     setActiveTab(tab);
     setSheetMed(null);
@@ -163,11 +220,172 @@ export default function App() {
     }
   };
 
-  const activeZone = activeZoneId === 'all' ? null : ZONES_BY_ID[activeZoneId];
+  const handleViewOnPlan = (medication: Medication) => {
+    const zone = zonesById[medication.zoneId] ?? sortedZones[0];
+    if (!zone) return;
+    const shelfIndex = matchShelfIndex(zone, medication.emplacementExact);
+    setHighlightedTarget({
+      zoneId: zone.id,
+      shelfIndex,
+      medicationId: medication.id,
+      medicationName: medication.nomCommercial,
+      emplacementExact: medication.emplacementExact,
+    });
+    setSheetMed(null);
+    setActiveTab('plan');
+  };
+
+  const handleOpenQuickAdd = (defaultZoneId?: string) => {
+    setEditingMed(null);
+    setMedFormDefaultZoneId(
+      defaultZoneId ?? (activeZoneId !== 'all' ? activeZoneId : undefined)
+    );
+    setIsMedFormOpen(true);
+  };
+
+  const handleOpenEditMedication = (medication: Medication) => {
+    setEditingMed(medication);
+    setMedFormDefaultZoneId(medication.zoneId);
+    setIsMedFormOpen(true);
+  };
+
+  const handleSaveMedication = (
+    input: QuickMedicationInput,
+    existingId?: string
+  ) => {
+    const existingIds = new Set(medications.map((m) => m.id));
+
+    if (existingId && medicationsById[existingId]) {
+      const prev = medicationsById[existingId];
+      const updated: Medication = {
+        ...prev,
+        nomCommercial: input.nomCommercial,
+        dci: input.dci || 'Non précisée',
+        dosage: input.dosage || prev.dosage || 'Standard',
+        formeGalenique: input.formeGalenique || prev.formeGalenique || 'Spécialité',
+        classeTherapeutique:
+          input.classeTherapeutique || prev.classeTherapeutique || 'Officine',
+        zoneId: input.zoneId,
+        emplacementExact:
+          input.emplacementExact ||
+          `Lettre ${input.nomCommercial.charAt(0).toUpperCase()}`,
+        regleParticuliere: input.noteRapide || undefined,
+        momentPrise: input.momentPrise ?? prev.momentPrise,
+        frigo: input.frigo ?? prev.frigo,
+        grossesse: input.grossesse ?? prev.grossesse,
+        ordonnance: input.ordonnance ?? prev.ordonnance,
+        posologie: input.posologie || prev.posologie,
+        dureeEtRegles: input.dureeEtRegles || prev.dureeEtRegles,
+        effetsIndesirables: input.effetsIndesirables || prev.effetsIndesirables,
+        phraseComptoir: {
+          fr: input.phraseFr || prev.phraseComptoir.fr,
+          darija: input.phraseDarija || prev.phraseComptoir.darija,
+        },
+      };
+
+      setPharmacyData((curr) => ({
+        ...curr,
+        medications: curr.medications.map((m) => (m.id === existingId ? updated : m)),
+      }));
+      setSelectedMedId(updated.id);
+      if (sheetMed?.id === existingId) setSheetMed(updated);
+      if (overrideDesktopMed?.id === existingId) setOverrideDesktopMed(updated);
+    } else {
+      const created = createQuickMedication(input, existingIds);
+      setPharmacyData((curr) => ({
+        ...curr,
+        medications: [created, ...curr.medications],
+      }));
+      setSelectedMedId(created.id);
+      setOverrideDesktopMed(created);
+    }
+
+    setIsMedFormOpen(false);
+    setEditingMed(null);
+  };
+
+  const handleDeleteMedication = (medicationId: string) => {
+    setPharmacyData((curr) => ({
+      ...curr,
+      medications: curr.medications.filter((m) => m.id !== medicationId),
+    }));
+    if (sheetMed?.id === medicationId) setSheetMed(null);
+    if (overrideDesktopMed?.id === medicationId) setOverrideDesktopMed(null);
+    if (highlightedTarget?.medicationId === medicationId) {
+      setHighlightedTarget(null);
+    }
+  };
+
+  const handleSaveZone = (zone: Zone, isEdit: boolean) => {
+    setPharmacyData((curr) => {
+      const nextZones = isEdit
+        ? curr.zones.map((z) => (z.id === zone.id ? zone : z))
+        : [...curr.zones, zone];
+      return {
+        ...curr,
+        zones: nextZones.sort((a, b) => a.ordre - b.ordre),
+      };
+    });
+    setIsZoneFormOpen(false);
+    setEditingZone(null);
+  };
+
+  const handleDeleteZone = (zoneId: string) => {
+    setPharmacyData((curr) => {
+      if (curr.zones.length <= 1) return curr;
+      const nextZones = curr.zones.filter((z) => z.id !== zoneId);
+      const fallbackId = nextZones[0].id;
+      const nextMeds = curr.medications.map((m) =>
+        m.zoneId === zoneId ? { ...m, zoneId: fallbackId } : m
+      );
+      return {
+        ...curr,
+        zones: nextZones,
+        medications: nextMeds,
+      };
+    });
+    if (activeZoneId === zoneId) setActiveZoneId('all');
+    if (highlightedTarget?.zoneId === zoneId) setHighlightedTarget(null);
+  };
+
+  const handleImportJson = (
+    rawJson: string,
+    mode: 'merge' | 'replace'
+  ): { ok: true; stats: ImportStats } | { ok: false; error: string } => {
+    const parsed = parseAndValidatePharmacyImport(rawJson);
+    if (!parsed.ok) return { ok: false, error: parsed.error };
+
+    const result = mergePharmacyData(pharmacyData, parsed.data, mode);
+    setPharmacyData({
+      pharmacyName: result.pharmacyName,
+      zones: result.zones,
+      medications: result.medications,
+    });
+    setActiveZoneId('all');
+    setOverrideDesktopMed(null);
+    setHighlightedTarget(null);
+    if (result.medications[0]) {
+      setSelectedMedId(result.medications[0].id);
+    }
+
+    return { ok: true, stats: result.stats };
+  };
+
+  const handleResetDefaults = () => {
+    const defaults = cloneDefaultData();
+    setPharmacyData(defaults);
+    setActiveZoneId('all');
+    setQuery('');
+    setOverrideDesktopMed(null);
+    setHighlightedTarget(null);
+    setSelectedMedId(defaults.medications[0]?.id ?? '');
+  };
+
+  const activeZone = activeZoneId === 'all' ? null : zonesById[activeZoneId] ?? null;
 
   return (
     <div className="min-h-dvh bg-[#F4F6F8] pb-24 text-slate-900 transition-colors dark:bg-[#0B111A] dark:text-slate-100">
-      {/* Fixed/Sticky Top Search Header */}
+      {/* Sticky Top Header */}
       <SearchHeader
         showSearchBar={activeTab === 'search'}
         query={query}
@@ -176,14 +394,13 @@ export default function App() {
         inputRef={searchInputRef}
         isDark={isDark}
         onToggleDark={() => setIsDark((prev) => !prev)}
-        onOpenZones={() => setIsZonesModalOpen(true)}
+        onOpenZones={() => handleTabChange('plan')}
       />
 
-      {activeTab === 'search' ? (
+      {activeTab === 'search' && (
         <>
-          {/* Horizontal Scrollable Zone / Form Filters */}
           <QuickFilters
-            zones={ZONES}
+            zones={sortedZones}
             activeZoneId={activeZoneId}
             onSelectZone={(zoneId) => {
               setActiveZoneId(zoneId);
@@ -191,12 +408,10 @@ export default function App() {
               setOverrideDesktopMed(null);
             }}
             countsByZone={countsByZone}
-            totalCount={MEDICATIONS.length}
+            totalCount={medications.length}
           />
 
-          {/* Main Search Content */}
           <main className="mx-auto max-w-6xl px-4 pt-3 sm:px-6">
-            {/* Quiet results status */}
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
                 <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-white">
@@ -242,12 +457,11 @@ export default function App() {
               )}
             </div>
 
-            {/* Either Fallback "Règles de Secours" (0 matches) OR Responsive 2-Pane Results */}
             {matches.length === 0 ? (
               <div className="max-w-3xl">
                 <FallbackRules
                   query={query}
-                  zones={ZONES}
+                  zones={sortedZones}
                   selectedFallbackZoneId={fallbackZoneId}
                   onSelectFallbackZone={setFallbackZoneId}
                   hasOtherZoneMatches={hasOtherZoneMatches}
@@ -261,13 +475,12 @@ export default function App() {
               </div>
             ) : (
               <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-                {/* Left / Main Column: Scannable Medication Cards */}
                 <div
                   data-testid="medication-list"
                   className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:col-span-7 lg:grid-cols-1 xl:grid-cols-2"
                 >
                   {matches.map(({ medication }) => {
-                    const zone = ZONES_BY_ID[medication.zoneId];
+                    const zone = zonesById[medication.zoneId] ?? sortedZones[0];
                     if (!zone) return null;
 
                     return (
@@ -282,16 +495,20 @@ export default function App() {
                   })}
                 </div>
 
-                {/* Right Sticky Column on Desktop: Full Counter Counseling Sheet */}
-                {activeDesktopMed && ZONES_BY_ID[activeDesktopMed.zoneId] && (
+                {activeDesktopMed && zonesById[activeDesktopMed.zoneId] && (
                   <aside
                     aria-label="Fiche emplacement et conseil comptoir"
                     className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white lg:sticky lg:top-[120px] lg:col-span-5 lg:max-h-[calc(100dvh-204px)] lg:overflow-y-auto lg:block dark:border-slate-800 dark:bg-[#131C2B]"
                   >
                     <MedicationDetailContent
                       medication={activeDesktopMed}
-                      zone={ZONES_BY_ID[activeDesktopMed.zoneId]}
+                      zone={zonesById[activeDesktopMed.zoneId]}
+                      medications={medications}
+                      zonesById={zonesById}
                       onSelectMedication={handleSelectEquivalentOnDesktop}
+                      onViewOnPlan={handleViewOnPlan}
+                      onEdit={handleOpenEditMedication}
+                      onDelete={handleDeleteMedication}
                     />
                   </aside>
                 )}
@@ -299,10 +516,14 @@ export default function App() {
             )}
           </main>
         </>
-      ) : (
+      )}
+
+      {activeTab === 'counseling' && (
         <main className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
           <CounselingView
             motives={COUNTER_MOTIVES}
+            medicationsById={medicationsById}
+            zonesById={zonesById}
             selectedMotiveId={selectedMotiveId}
             showMobileDetail={showMobileCounselingDetail}
             onSelectMotive={(motiveId) => {
@@ -315,25 +536,108 @@ export default function App() {
         </main>
       )}
 
-      {/* Medication Detail Sheet / Modal (mobile on Recherche, all sizes on Conseil Comptoir) */}
+      {activeTab === 'plan' && (
+        <main className="mx-auto max-w-6xl px-4 pt-4 sm:px-6">
+          <PharmacyPlanView
+            pharmacyName={pharmacyName}
+            zones={sortedZones}
+            medications={medications}
+            highlightedTarget={highlightedTarget}
+            onClearHighlight={() => setHighlightedTarget(null)}
+            onSelectMedication={(med) => setSheetMed(med)}
+            onAddMedicationInZone={(zoneId) => handleOpenQuickAdd(zoneId)}
+            onEditZone={(zone) => {
+              setEditingZone(zone);
+              setIsZoneFormOpen(true);
+            }}
+            onOpenZoneCreate={() => {
+              setEditingZone(null);
+              setIsZoneFormOpen(true);
+            }}
+          />
+        </main>
+      )}
+
+      {activeTab === 'settings' && (
+        <main className="mx-auto max-w-5xl px-4 pt-4 sm:px-6">
+          <SettingsPlanView
+            pharmacyName={pharmacyName}
+            zones={sortedZones}
+            medications={medications}
+            countsByZone={countsByZone}
+            onUpdatePharmacyName={(nextName) =>
+              setPharmacyData((curr) => ({ ...curr, pharmacyName: nextName }))
+            }
+            onImportJson={handleImportJson}
+            onCreateZone={() => {
+              setEditingZone(null);
+              setIsZoneFormOpen(true);
+            }}
+            onEditZone={(zone) => {
+              setEditingZone(zone);
+              setIsZoneFormOpen(true);
+            }}
+            onDeleteZone={handleDeleteZone}
+            onResetDefaults={handleResetDefaults}
+            onGoToPlan={() => handleTabChange('plan')}
+          />
+        </main>
+      )}
+
+      {/* Floating '+' Quick-Add Button */}
+      {activeTab !== 'settings' && (
+        <button
+          type="button"
+          onClick={() => handleOpenQuickAdd()}
+          aria-label="Ajouter un médicament"
+          title="Ajout rapide (10 secondes)"
+          className="fixed right-4 bottom-20 z-30 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#047857] text-white shadow-lg shadow-emerald-950/25 transition-transform hover:bg-[#065F46] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] sm:right-6 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+        >
+          <Plus className="h-7 w-7" strokeWidth={2.5} aria-hidden="true" />
+        </button>
+      )}
+
+      {/* Medication Detail Sheet / Modal */}
       <MobileMedicationSheet
         medication={sheetMed}
-        zone={sheetMed ? ZONES_BY_ID[sheetMed.zoneId] ?? null : null}
+        zone={sheetMed ? zonesById[sheetMed.zoneId] ?? sortedZones[0] ?? null : null}
+        medications={medications}
+        zonesById={zonesById}
         onSelectMedication={(med) => setSheetMed(med)}
+        onViewOnPlan={handleViewOnPlan}
+        onEdit={handleOpenEditMedication}
+        onDelete={handleDeleteMedication}
         onClose={() => setSheetMed(null)}
-        showOnDesktop={activeTab === 'counseling'}
+        showOnDesktop={activeTab === 'counseling' || activeTab === 'plan'}
       />
 
-      {/* Full Pharmacy Zone Map Modal */}
-      <ZonesModal
-        isOpen={isZonesModalOpen}
-        zones={ZONES}
-        countsByZone={countsByZone}
-        onClose={() => setIsZonesModalOpen(false)}
-        onJumpToZone={handleJumpToZone}
+      {/* Quick-Add / Edit Medication Modal */}
+      <MedicationFormModal
+        isOpen={isMedFormOpen}
+        zones={sortedZones}
+        initialMedication={editingMed}
+        defaultZoneId={medFormDefaultZoneId}
+        onClose={() => {
+          setIsMedFormOpen(false);
+          setEditingMed(null);
+        }}
+        onSave={handleSaveMedication}
       />
 
-      {/* Fixed Bottom Navigation */}
+      {/* Add / Edit Zone Modal */}
+      <ZoneFormModal
+        isOpen={isZoneFormOpen}
+        initialZone={editingZone}
+        nextOrder={sortedZones.length + 1}
+        existingIds={new Set(sortedZones.map((z) => z.id))}
+        onClose={() => {
+          setIsZoneFormOpen(false);
+          setEditingZone(null);
+        }}
+        onSave={handleSaveZone}
+      />
+
+      {/* Fixed 4-tab Bottom Navigation */}
       <BottomNav activeTab={activeTab} onSelectTab={handleTabChange} />
     </div>
   );

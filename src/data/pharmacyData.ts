@@ -1,9 +1,14 @@
+export type TypeMeuble = 'Rayonnage' | 'Tiroirs' | 'Frigo' | 'Bacs';
+
 export interface Zone {
   id: string;
   nom: string;
   nomCourt: string;
   couleur: string;
   couleurTexte: string;
+  ordre: number;
+  nombreEtageres: number;
+  typeMeuble: TypeMeuble;
   regleClassement: string;
   estAlphabetique: boolean;
   descriptionPhysique: string;
@@ -52,16 +57,19 @@ export const ZONES: Zone[] = [
     nomCourt: 'Général A-Z',
     couleur: '#047857',
     couleurTexte: '#FFFFFF',
+    ordre: 1,
+    nombreEtageres: 5,
+    typeMeuble: 'Rayonnage',
     regleClassement: 'Alphabétique A-Z par nom commercial',
     estAlphabetique: true,
     descriptionPhysique:
       'Mur principal derrière le comptoir, colonnes centrales (A à Z de gauche à droite)',
     etageres: [
-      'Colonne 1 : Lettres A à E (Étagères 1 à 4)',
-      'Colonne 2 : Lettres F à L (Étagères 1 à 4)',
-      'Colonne 3 : Lettres M à R (Étagères 1 à 4)',
-      'Colonne 4 : Lettres S à Z (Étagères 1 à 4)',
-      'Tiroirs bas 1 à 4 : Forte rotation (Doliprane, Spasfon, Smecta)',
+      'Colonne 1 : Lettres A à E',
+      'Colonne 2 : Lettres F à L',
+      'Colonne 3 : Lettres M à R',
+      'Colonne 4 : Lettres S à Z',
+      'Tiroirs rapides 1–4 : Forte rotation (Doliprane, Spasfon, Smecta)',
     ],
     exemplesFormes: 'Comprimés, gélules, sachets, sprays inhalés',
     astuceStagiaire:
@@ -73,6 +81,9 @@ export const ZONES: Zone[] = [
     nomCourt: 'ATB',
     couleur: '#1D4ED8',
     couleurTexte: '#FFFFFF',
+    ordre: 2,
+    nombreEtageres: 4,
+    typeMeuble: 'Rayonnage',
     regleClassement: 'Alphabétique A-Z dédié aux antibiotiques oraux',
     estAlphabetique: true,
     descriptionPhysique:
@@ -93,6 +104,9 @@ export const ZONES: Zone[] = [
     nomCourt: 'Pommades',
     couleur: '#B45309',
     couleurTexte: '#FFFFFF',
+    ordre: 3,
+    nombreEtageres: 4,
+    typeMeuble: 'Tiroirs',
     regleClassement: 'Par forme galénique puis alphabétique A-Z',
     estAlphabetique: true,
     descriptionPhysique: 'Bloc tiroirs côté droit, face à l’espace dermocosmétique',
@@ -112,6 +126,9 @@ export const ZONES: Zone[] = [
     nomCourt: 'Sirops',
     couleur: '#7E22CE',
     couleurTexte: '#FFFFFF',
+    ordre: 4,
+    nombreEtageres: 4,
+    typeMeuble: 'Rayonnage',
     regleClassement: 'Par indication (Toux, Gorge, Digestif/Enfant) puis A-Z',
     estAlphabetique: true,
     descriptionPhysique: 'Rayonnage bas mural à droite du comptoir, étagères profondes',
@@ -131,6 +148,9 @@ export const ZONES: Zone[] = [
     nomCourt: 'Collyres',
     couleur: '#0F766E',
     couleurTexte: '#FFFFFF',
+    ordre: 5,
+    nombreEtageres: 4,
+    typeMeuble: 'Bacs',
     regleClassement: 'Alphabétique A-Z dans les bacs compartimentés',
     estAlphabetique: true,
     descriptionPhysique: 'Colonne vitrée étroite entre le comptoir central et le frigo',
@@ -150,6 +170,9 @@ export const ZONES: Zone[] = [
     nomCourt: 'Frigo',
     couleur: '#0369A1',
     couleurTexte: '#FFFFFF',
+    ordre: 6,
+    nombreEtageres: 4,
+    typeMeuble: 'Frigo',
     regleClassement: 'Par famille thérapeutique (Insulines, Vaccins, Collyres froids)',
     estAlphabetique: false,
     descriptionPhysique: 'Réfrigérateur vitré médical (2°C – 8°C) au fond à gauche du comptoir',

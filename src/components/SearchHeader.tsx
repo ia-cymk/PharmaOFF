@@ -50,7 +50,7 @@ export function SearchHeader({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap shrink-0 transition-colors hover:bg-slate-100 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-800"
             >
               <Map className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-              <span>Plan des zones</span>
+              <span>Plan</span>
             </button>
 
             <button

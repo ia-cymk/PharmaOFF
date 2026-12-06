@@ -6,31 +6,37 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Edit3,
   FileCheck2,
   GitCompareArrows,
   HelpCircle,
+  Map,
   MapPin,
   MessageSquareQuote,
   MessageSquareText,
   ShieldAlert,
   Snowflake,
   Thermometer,
+  Trash2,
   Utensils,
   X,
 } from 'lucide-react';
-import {
-  MEDICATIONS,
-  ZONES_BY_ID,
-  type Medication,
-  type StatutGrossesse,
-  type Zone,
+import type {
+  Medication,
+  StatutGrossesse,
+  Zone,
 } from '../data/pharmacyData';
 import { findSameDciEquivalents } from '../utils/fuzzySearch';
 
 interface MedicationDetailContentProps {
   medication: Medication;
   zone: Zone;
+  medications: Medication[];
+  zonesById: Record<string, Zone>;
   onSelectMedication?: (medication: Medication) => void;
+  onViewOnPlan?: (medication: Medication) => void;
+  onEdit?: (medication: Medication) => void;
+  onDelete?: (medicationId: string) => void;
   onClose?: () => void;
   showCloseButton?: boolean;
 }
@@ -49,20 +55,27 @@ function getPregnancyTone(status: StatutGrossesse): string {
 export function MedicationDetailContent({
   medication,
   zone,
+  medications,
+  zonesById,
   onSelectMedication,
+  onViewOnPlan,
+  onEdit,
+  onDelete,
   onClose,
   showCloseButton = false,
 }: MedicationDetailContentProps) {
   const [showEquivalents, setShowEquivalents] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Reset equivalents toggle when switching medication
+  // Reset toggles when switching medication
   useEffect(() => {
     setShowEquivalents(false);
+    setConfirmDelete(false);
   }, [medication.id]);
 
   const equivalents = useMemo(
-    () => findSameDciEquivalents(MEDICATIONS, medication),
-    [medication]
+    () => findSameDciEquivalents(medications, medication),
+    [medications, medication]
   );
 
   const isColdChain = medication.frigo || zone.id === 'frigo';
@@ -101,6 +114,65 @@ export function MedicationDetailContent({
         <p className="mt-2 text-xs leading-relaxed text-white/90">
           {zone.descriptionPhysique}
         </p>
+
+        {/* Action Strip inside Location Header: Voir sur le plan + Modifier + Supprimer */}
+        {(onViewOnPlan || onEdit || onDelete) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {onViewOnPlan && (
+              <button
+                type="button"
+                onClick={() => onViewOnPlan(medication)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-extrabold text-slate-950 shadow-xs transition-transform active:scale-[0.98]"
+              >
+                <Map className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
+                <span>Voir sur le plan</span>
+              </button>
+            )}
+            {onEdit && (
+              <button
+                type="button"
+                onClick={() => onEdit(medication)}
+                aria-label={`Modifier ${medication.nomCommercial}`}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/20 px-3 text-xs font-bold text-white transition-colors hover:bg-black/30"
+              >
+                <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Modifier</span>
+              </button>
+            )}
+            {onDelete &&
+              (confirmDelete ? (
+                <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/30 p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDelete(medication.id);
+                      setConfirmDelete(false);
+                    }}
+                    className="min-h-[32px] rounded-lg bg-rose-600 px-2.5 text-xs font-bold text-white hover:bg-rose-700"
+                  >
+                    Confirmer suppression
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="min-h-[32px] rounded-lg px-2 text-xs font-semibold text-white/90 hover:bg-white/10"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  aria-label={`Supprimer ${medication.nomCommercial}`}
+                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-black/20 px-2.5 text-xs font-bold text-white/90 transition-colors hover:bg-rose-700/80"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Supprimer</span>
+                </button>
+              ))}
+          </div>
+        )}
       </div>
 
       {/* Main Content */}
@@ -358,7 +430,7 @@ export function MedicationDetailContent({
                 </p>
               ) : (
                 equivalents.map((eq) => {
-                  const eqZone = ZONES_BY_ID[eq.zoneId];
+                  const eqZone = zonesById[eq.zoneId];
                   return (
                     <button
                       key={eq.id}
@@ -460,7 +532,12 @@ export function MedicationDetailContent({
 interface MobileMedicationSheetProps {
   medication: Medication | null;
   zone: Zone | null;
+  medications: Medication[];
+  zonesById: Record<string, Zone>;
   onSelectMedication?: (medication: Medication) => void;
+  onViewOnPlan?: (medication: Medication) => void;
+  onEdit?: (medication: Medication) => void;
+  onDelete?: (medicationId: string) => void;
   onClose: () => void;
   showOnDesktop?: boolean;
 }
@@ -468,7 +545,12 @@ interface MobileMedicationSheetProps {
 export function MobileMedicationSheet({
   medication,
   zone,
+  medications,
+  zonesById,
   onSelectMedication,
+  onViewOnPlan,
+  onEdit,
+  onDelete,
   onClose,
   showOnDesktop = false,
 }: MobileMedicationSheetProps) {
@@ -501,7 +583,12 @@ export function MobileMedicationSheet({
           <MedicationDetailContent
             medication={medication}
             zone={zone}
+            medications={medications}
+            zonesById={zonesById}
             onSelectMedication={onSelectMedication}
+            onViewOnPlan={onViewOnPlan}
+            onEdit={onEdit}
+            onDelete={onDelete}
             onClose={onClose}
             showCloseButton
           />

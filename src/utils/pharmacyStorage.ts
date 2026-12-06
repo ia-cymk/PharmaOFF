@@ -1,0 +1,626 @@
+import {
+  MEDICATIONS,
+  ZONES,
+  type Medication,
+  type MomentPrise,
+  type StatutGrossesse,
+  type StatutOrdonnance,
+  type TypeMeuble,
+  type Zone,
+} from '../data/pharmacyData';
+import { normalizeText } from './fuzzySearch';
+
+export const PHARMACY_STORAGE_KEY = 'officinemap-db-v1';
+
+export interface PharmacyStateData {
+  pharmacyName: string;
+  zones: Zone[];
+  medications: Medication[];
+}
+
+export interface PharmacyExportPayload {
+  version: 1;
+  exportedAt: string;
+  pharmacyName: string;
+  zones: Zone[];
+  medications: Medication[];
+}
+
+export interface ImportStats {
+  zonesAdded: number;
+  zonesUpdated: number;
+  medsAdded: number;
+  medsUpdated: number;
+}
+
+export interface QuickMedicationInput {
+  id?: string;
+  nomCommercial: string;
+  dci?: string;
+  dosage?: string;
+  formeGalenique?: string;
+  classeTherapeutique?: string;
+  zoneId: string;
+  emplacementExact: string;
+  noteRapide?: string;
+  momentPrise?: MomentPrise;
+  frigo?: boolean;
+  grossesse?: StatutGrossesse;
+  ordonnance?: StatutOrdonnance;
+  posologie?: string;
+  dureeEtRegles?: string;
+  effetsIndesirables?: string;
+  phraseFr?: string;
+  phraseDarija?: string;
+}
+
+export const ZONE_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
+  { label: 'Vert officine', hex: '#047857' },
+  { label: 'Bleu ATB', hex: '#1D4ED8' },
+  { label: 'Ambre dermato', hex: '#B45309' },
+  { label: 'Violet sirops', hex: '#7E22CE' },
+  { label: 'Turquoise ORL', hex: '#0F766E' },
+  { label: 'Cyan frigo', hex: '#0369A1' },
+  { label: 'Rubis urgence', hex: '#BE123C' },
+  { label: 'Ardoise comptoir', hex: '#334155' },
+];
+
+export function cloneDefaultData(): PharmacyStateData {
+  return {
+    pharmacyName: 'Mon Officine',
+    zones: ZONES.map((z) => ({ ...z, etageres: [...z.etageres] })),
+    medications: MEDICATIONS.map((m) => ({
+      ...m,
+      phraseComptoir: { ...m.phraseComptoir },
+      conseilComptoir: [...m.conseilComptoir],
+      questionsPatient: [...m.questionsPatient],
+    })),
+  };
+}
+
+export function slugifyId(text: string, prefix: string = 'item'): string {
+  const base = normalizeText(text).replace(/\s+/g, '-').slice(0, 32);
+  return base || `${prefix}-${Date.now()}`;
+}
+
+function sanitizeZone(raw: unknown, index: number): Zone | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const nom = typeof obj.nom === 'string' ? obj.nom.trim() : '';
+  if (!nom) return null;
+
+  const id =
+    typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim()
+      : slugifyId(nom, `zone-${index + 1}`);
+
+  const etageres = Array.isArray(obj.etageres)
+    ? obj.etageres.filter((e): e is string => typeof e === 'string' && e.trim().length > 0)
+    : [];
+
+  const nombreEtageresRaw =
+    typeof obj.nombreEtageres === 'number' && Number.isFinite(obj.nombreEtageres)
+      ? Math.max(1, Math.min(12, Math.round(obj.nombreEtageres)))
+      : Math.max(2, etageres.length || 4);
+
+  const normalizedEtageres =
+    etageres.length > 0
+      ? etageres
+      : Array.from({ length: nombreEtageresRaw }, (_, i) => `Étagère ${i + 1}`);
+
+  const validTypes: TypeMeuble[] = ['Rayonnage', 'Tiroirs', 'Frigo', 'Bacs'];
+  const typeMeuble: TypeMeuble = validTypes.includes(obj.typeMeuble as TypeMeuble)
+    ? (obj.typeMeuble as TypeMeuble)
+    : id === 'frigo'
+    ? 'Frigo'
+    : 'Rayonnage';
+
+  const couleur =
+    typeof obj.couleur === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(obj.couleur.trim())
+      ? obj.couleur.trim()
+      : '#047857';
+
+  return {
+    id,
+    nom,
+    nomCourt:
+      typeof obj.nomCourt === 'string' && obj.nomCourt.trim()
+        ? obj.nomCourt.trim()
+        : nom.slice(0, 14),
+    couleur,
+    couleurTexte:
+      typeof obj.couleurTexte === 'string' && obj.couleurTexte.trim()
+        ? obj.couleurTexte.trim()
+        : '#FFFFFF',
+    ordre:
+      typeof obj.ordre === 'number' && Number.isFinite(obj.ordre)
+        ? Math.max(1, Math.round(obj.ordre))
+        : index + 1,
+    nombreEtageres: nombreEtageresRaw,
+    typeMeuble,
+    regleClassement:
+      typeof obj.regleClassement === 'string' && obj.regleClassement.trim()
+        ? obj.regleClassement.trim()
+        : 'Alphabétique A-Z',
+    estAlphabetique:
+      typeof obj.estAlphabetique === 'boolean' ? obj.estAlphabetique : true,
+    descriptionPhysique:
+      typeof obj.descriptionPhysique === 'string' && obj.descriptionPhysique.trim()
+        ? obj.descriptionPhysique.trim()
+        : 'Zone de rangement officinale',
+    etageres: normalizedEtageres,
+    exemplesFormes:
+      typeof obj.exemplesFormes === 'string' && obj.exemplesFormes.trim()
+        ? obj.exemplesFormes.trim()
+        : 'Spécialités pharmaceutiques',
+    astuceStagiaire:
+      typeof obj.astuceStagiaire === 'string' && obj.astuceStagiaire.trim()
+        ? obj.astuceStagiaire.trim()
+        : 'Vérifiez l’ordre alphabétique et le dosage exact avant délivrance.',
+  };
+}
+
+function sanitizeMedication(
+  raw: unknown,
+  fallbackZoneId: string,
+  index: number
+): Medication | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const nomCommercial =
+    typeof obj.nomCommercial === 'string' ? obj.nomCommercial.trim() : '';
+  if (!nomCommercial) return null;
+
+  const id =
+    typeof obj.id === 'string' && obj.id.trim()
+      ? obj.id.trim()
+      : slugifyId(nomCommercial, `med-${index + 1}`);
+
+  const zoneId =
+    typeof obj.zoneId === 'string' && obj.zoneId.trim()
+      ? obj.zoneId.trim()
+      : fallbackZoneId;
+
+  const dci = typeof obj.dci === 'string' && obj.dci.trim() ? obj.dci.trim() : 'Non précisée';
+  const emplacementExact =
+    typeof obj.emplacementExact === 'string' && obj.emplacementExact.trim()
+      ? obj.emplacementExact.trim()
+      : `Lettre ${nomCommercial.charAt(0).toUpperCase()}`;
+
+  const regleParticuliere =
+    typeof obj.regleParticuliere === 'string' && obj.regleParticuliere.trim()
+      ? obj.regleParticuliere.trim()
+      : undefined;
+
+  const momentValues: MomentPrise[] = ['À jeun', 'Pendant repas', 'Indifférent'];
+  const momentPrise: MomentPrise = momentValues.includes(obj.momentPrise as MomentPrise)
+    ? (obj.momentPrise as MomentPrise)
+    : 'Indifférent';
+
+  const grossesseValues: StatutGrossesse[] = ['Autorisé', 'Prudence', 'Contre-indiqué'];
+  const grossesse: StatutGrossesse = grossesseValues.includes(
+    obj.grossesse as StatutGrossesse
+  )
+    ? (obj.grossesse as StatutGrossesse)
+    : 'Prudence';
+
+  const ordonnanceValues: StatutOrdonnance[] = [
+    'Ordonnance obligatoire',
+    'Ordonnance / Tableau A',
+    'Conseil / Libre',
+  ];
+  const ordonnance: StatutOrdonnance = ordonnanceValues.includes(
+    obj.ordonnance as StatutOrdonnance
+  )
+    ? (obj.ordonnance as StatutOrdonnance)
+    : 'Conseil / Libre';
+
+  const rawPhrase =
+    obj.phraseComptoir && typeof obj.phraseComptoir === 'object'
+      ? (obj.phraseComptoir as Record<string, unknown>)
+      : {};
+
+  const conseilComptoir = Array.isArray(obj.conseilComptoir)
+    ? obj.conseilComptoir.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+    : [];
+
+  const questionsPatient = Array.isArray(obj.questionsPatient)
+    ? obj.questionsPatient.filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+    : [];
+
+  return {
+    id,
+    nomCommercial,
+    dci,
+    dosage: typeof obj.dosage === 'string' && obj.dosage.trim() ? obj.dosage.trim() : 'Standard',
+    formeGalenique:
+      typeof obj.formeGalenique === 'string' && obj.formeGalenique.trim()
+        ? obj.formeGalenique.trim()
+        : 'Spécialité',
+    classeTherapeutique:
+      typeof obj.classeTherapeutique === 'string' && obj.classeTherapeutique.trim()
+        ? obj.classeTherapeutique.trim()
+        : 'Officine',
+    zoneId,
+    emplacementExact,
+    regleParticuliere,
+    momentPrise,
+    frigo: typeof obj.frigo === 'boolean' ? obj.frigo : zoneId === 'frigo',
+    grossesse,
+    ordonnance,
+    posologie:
+      typeof obj.posologie === 'string' && obj.posologie.trim()
+        ? obj.posologie.trim()
+        : 'Selon prescription médicale ou notice du laboratoire.',
+    dureeEtRegles:
+      typeof obj.dureeEtRegles === 'string' && obj.dureeEtRegles.trim()
+        ? obj.dureeEtRegles.trim()
+        : regleParticuliere || 'Respecter la posologie et vérifier la date de péremption.',
+    effetsIndesirables:
+      typeof obj.effetsIndesirables === 'string' && obj.effetsIndesirables.trim()
+        ? obj.effetsIndesirables.trim()
+        : 'Surveiller toute réaction allergique ou gêne digestive inhabituelle.',
+    phraseComptoir: {
+      fr:
+        typeof rawPhrase.fr === 'string' && rawPhrase.fr.trim()
+          ? rawPhrase.fr.trim()
+          : `« Respectez bien les prises indiquées pour ${nomCommercial} et revenez nous voir si les symptômes persistent. »`,
+      darija:
+        typeof rawPhrase.darija === 'string' && rawPhrase.darija.trim()
+          ? rawPhrase.darija.trim()
+          : '« Tebbe3 l-madda w l-weqt li t-teb3ek f l-makla, w ila bqa l-mouchkil rja3 l-3endna. »',
+    },
+    conseilComptoir:
+      conseilComptoir.length > 0
+        ? conseilComptoir
+        : [regleParticuliere || 'Vérifier le dosage et l’indication au comptoir.'],
+    questionsPatient,
+    alerteVigilance:
+      typeof obj.alerteVigilance === 'string' && obj.alerteVigilance.trim()
+        ? obj.alerteVigilance.trim()
+        : undefined,
+  };
+}
+
+export function loadPharmacyData(
+  storage?: Pick<Storage, 'getItem'> | null
+): PharmacyStateData {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+
+  if (!targetStorage) return cloneDefaultData();
+
+  try {
+    const raw = targetStorage.getItem(PHARMACY_STORAGE_KEY);
+    if (!raw) return cloneDefaultData();
+
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const rawZones = Array.isArray(parsed.zones) ? parsed.zones : [];
+    const rawMeds = Array.isArray(parsed.medications) ? parsed.medications : [];
+
+    const zones = rawZones
+      .map((z, idx) => sanitizeZone(z, idx))
+      .filter((z): z is Zone => z !== null)
+      .sort((a, b) => a.ordre - b.ordre);
+
+    if (zones.length === 0) return cloneDefaultData();
+
+    const validZoneIds = new Set(zones.map((z) => z.id));
+    const fallbackZoneId = zones[0].id;
+
+    const medications = rawMeds
+      .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
+      .filter((m): m is Medication => m !== null)
+      .map((m) => (validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }));
+
+    return {
+      pharmacyName:
+        typeof parsed.pharmacyName === 'string' && parsed.pharmacyName.trim()
+          ? parsed.pharmacyName.trim()
+          : 'Mon Officine',
+      zones,
+      medications,
+    };
+  } catch {
+    return cloneDefaultData();
+  }
+}
+
+export function savePharmacyData(
+  data: PharmacyStateData,
+  storage?: Pick<Storage, 'setItem'> | null
+): void {
+  const targetStorage =
+    storage !== undefined
+      ? storage
+      : typeof window !== 'undefined'
+      ? window.localStorage
+      : null;
+
+  if (!targetStorage) return;
+
+  try {
+    targetStorage.setItem(
+      PHARMACY_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        pharmacyName: data.pharmacyName,
+        zones: data.zones,
+        medications: data.medications,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
+
+export function exportPharmacyJson(data: PharmacyStateData): string {
+  const payload: PharmacyExportPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    pharmacyName: data.pharmacyName,
+    zones: [...data.zones].sort((a, b) => a.ordre - b.ordre),
+    medications: data.medications,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parseAndValidatePharmacyImport(
+  rawJson: string
+):
+  | { ok: true; data: Partial<PharmacyStateData> & { zones: Zone[]; medications: Medication[] } }
+  | { ok: false; error: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return { ok: false, error: 'Fichier JSON invalide : vérifiez la syntaxe.' };
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: 'Le fichier JSON doit contenir un objet avec "zones" et/ou "medications".',
+    };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const hasZonesKey = Array.isArray(obj.zones);
+  const hasMedsKey = Array.isArray(obj.medications);
+
+  if (!hasZonesKey && !hasMedsKey) {
+    return {
+      ok: false,
+      error: 'Aucune liste "zones" ou "medications" trouvée dans ce fichier JSON.',
+    };
+  }
+
+  const zones = hasZonesKey
+    ? (obj.zones as unknown[])
+        .map((z, idx) => sanitizeZone(z, idx))
+        .filter((z): z is Zone => z !== null)
+        .sort((a, b) => a.ordre - b.ordre)
+    : [];
+
+  const fallbackZoneId = zones[0]?.id ?? 'general-az';
+  const medications = hasMedsKey
+    ? (obj.medications as unknown[])
+        .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
+        .filter((m): m is Medication => m !== null)
+    : [];
+
+  if (zones.length === 0 && medications.length === 0) {
+    return {
+      ok: false,
+      error: 'Le fichier ne contient aucune zone ni aucun médicament valide.',
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      pharmacyName:
+        typeof obj.pharmacyName === 'string' && obj.pharmacyName.trim()
+          ? obj.pharmacyName.trim()
+          : undefined,
+      zones,
+      medications,
+    },
+  };
+}
+
+export function mergePharmacyData(
+  current: PharmacyStateData,
+  incoming: { pharmacyName?: string; zones: Zone[]; medications: Medication[] },
+  mode: 'replace' | 'merge'
+): PharmacyStateData & { stats: ImportStats } {
+  if (mode === 'replace') {
+    const nextZones =
+      incoming.zones.length > 0
+        ? [...incoming.zones].sort((a, b) => a.ordre - b.ordre)
+        : current.zones;
+
+    const validZoneIds = new Set(nextZones.map((z) => z.id));
+    const fallbackZoneId = nextZones[0]?.id ?? 'general-az';
+
+    const nextMeds = incoming.medications.map((m) =>
+      validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }
+    );
+
+    return {
+      pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
+      zones: nextZones,
+      medications: nextMeds,
+      stats: {
+        zonesAdded: nextZones.length,
+        zonesUpdated: 0,
+        medsAdded: nextMeds.length,
+        medsUpdated: 0,
+      },
+    };
+  }
+
+  // Merge mode: upsert by id
+  const zoneMap = new Map<string, Zone>(current.zones.map((z) => [z.id, z]));
+  let zonesAdded = 0;
+  let zonesUpdated = 0;
+
+  for (const z of incoming.zones) {
+    if (zoneMap.has(z.id)) {
+      zonesUpdated += 1;
+    } else {
+      zonesAdded += 1;
+    }
+    zoneMap.set(z.id, z);
+  }
+
+  const nextZones = Array.from(zoneMap.values()).sort((a, b) => a.ordre - b.ordre);
+  const validZoneIds = new Set(nextZones.map((z) => z.id));
+  const fallbackZoneId = nextZones[0]?.id ?? 'general-az';
+
+  const medMap = new Map<string, Medication>(current.medications.map((m) => [m.id, m]));
+  let medsAdded = 0;
+  let medsUpdated = 0;
+
+  for (const m of incoming.medications) {
+    const normalizedMed = validZoneIds.has(m.zoneId)
+      ? m
+      : { ...m, zoneId: fallbackZoneId };
+    if (medMap.has(normalizedMed.id)) {
+      medsUpdated += 1;
+    } else {
+      medsAdded += 1;
+    }
+    medMap.set(normalizedMed.id, normalizedMed);
+  }
+
+  return {
+    pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
+    zones: nextZones,
+    medications: Array.from(medMap.values()),
+    stats: {
+      zonesAdded,
+      zonesUpdated,
+      medsAdded,
+      medsUpdated,
+    },
+  };
+}
+
+/**
+ * Matches a medication's emplacementExact string (e.g. "Étagère 2 · Lettre F",
+ * "Tiroir rapide 1 · Lettre D", "Bac 2 · Lettre T") to a 0-based shelf index
+ * inside the target Zone so the visual plan highlights the exact row.
+ */
+export function matchShelfIndex(zone: Zone, emplacementExact: string): number | null {
+  const maxShelves = Math.max(1, zone.nombreEtageres, zone.etageres.length);
+  const normLoc = normalizeText(emplacementExact);
+  if (!normLoc) return 0;
+
+  // 1. Check direct keyword + index match against zone.etageres labels first
+  // e.g. "Tiroir rapide 1" matches "Tiroirs rapides 1-4"
+  if (normLoc.includes('tiroir rapide')) {
+    const idx = zone.etageres.findIndex((e) => normalizeText(e).includes('tiroir'));
+    if (idx !== -1) return Math.min(idx, maxShelves - 1);
+  }
+
+  // 2. Match explicit shelf/drawer/column/tray number: "etagere 2", "tiroir 3", "colonne 4", "bac 2", "clayette 1"
+  const explicitMatch = normLoc.match(
+    /\b(?:etagere|tiroir|colonne|bac|clayette|niveau|rayon)\s+(\d+)\b/
+  );
+  if (explicitMatch) {
+    const num = parseInt(explicitMatch[1], 10);
+    if (num >= 1) {
+      return Math.min(num - 1, maxShelves - 1);
+    }
+  }
+
+  // 3. Fallback: match shared words against zone.etageres entries
+  let bestIdx: number | null = null;
+  let bestScore = 0;
+  const locTokens = normLoc.split(' ').filter((t) => t.length >= 3);
+
+  zone.etageres.forEach((shelfLabel, idx) => {
+    const normShelf = normalizeText(shelfLabel);
+    let score = 0;
+    for (const token of locTokens) {
+      if (normShelf.includes(token)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = idx;
+    }
+  });
+
+  if (bestIdx !== null && bestScore > 0) {
+    return Math.min(bestIdx, maxShelves - 1);
+  }
+
+  return 0;
+}
+
+export function createQuickMedication(
+  input: QuickMedicationInput,
+  existingIds: Set<string>
+): Medication {
+  const nomCommercial = input.nomCommercial.trim();
+  const baseSlug = slugifyId(nomCommercial, 'med');
+  let finalId = input.id?.trim() || baseSlug;
+
+  if (!input.id && existingIds.has(finalId)) {
+    let counter = 2;
+    while (existingIds.has(`${baseSlug}-${counter}`)) {
+      counter += 1;
+    }
+    finalId = `${baseSlug}-${counter}`;
+  }
+
+  const note = input.noteRapide?.trim() || '';
+  const isFrigo = input.frigo ?? input.zoneId === 'frigo';
+
+  return {
+    id: finalId,
+    nomCommercial,
+    dci: input.dci?.trim() || 'Non précisée',
+    dosage: input.dosage?.trim() || 'Standard',
+    formeGalenique: input.formeGalenique?.trim() || 'Spécialité',
+    classeTherapeutique: input.classeTherapeutique?.trim() || 'Officine',
+    zoneId: input.zoneId,
+    emplacementExact:
+      input.emplacementExact.trim() ||
+      `Lettre ${nomCommercial.charAt(0).toUpperCase()}`,
+    regleParticuliere: note || undefined,
+    momentPrise: input.momentPrise ?? 'Indifférent',
+    frigo: isFrigo,
+    grossesse: input.grossesse ?? 'Prudence',
+    ordonnance: input.ordonnance ?? 'Conseil / Libre',
+    posologie:
+      input.posologie?.trim() ||
+      'Selon prescription médicale ou notice du fabricant.',
+    dureeEtRegles:
+      input.dureeEtRegles?.trim() ||
+      note ||
+      'Respecter les prises indiquées et vérifier la date de péremption.',
+    effetsIndesirables:
+      input.effetsIndesirables?.trim() ||
+      'Surveiller toute intolérance digestive ou réaction allergique.',
+    phraseComptoir: {
+      fr:
+        input.phraseFr?.trim() ||
+        `« Respectez bien les prises indiquées pour ${nomCommercial} et revenez nous voir si besoin. »`,
+      darija:
+        input.phraseDarija?.trim() ||
+        '« Tebbe3 l-madda w l-weqt dyal d-dwa kifma qal l-tbib aw s-saydali. »',
+    },
+    conseilComptoir: [
+      note ||
+        input.dureeEtRegles?.trim() ||
+        'Vérifier la posologie et les précautions avant délivrance.',
+    ],
+    questionsPatient: [],
+  };
+}

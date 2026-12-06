@@ -1,0 +1,182 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PHARMACY_STORAGE_KEY,
+  cloneDefaultData,
+  createQuickMedication,
+  exportPharmacyJson,
+  loadPharmacyData,
+  matchShelfIndex,
+  mergePharmacyData,
+  parseAndValidatePharmacyImport,
+  savePharmacyData,
+} from './pharmacyStorage.ts';
+import { ZONES } from '../data/pharmacyData.ts';
+
+function createMemoryStorage(initial: Record<string, string> = {}) {
+  const store = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem(key: string) {
+      return store.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      store.set(key, value);
+    },
+  };
+}
+
+describe('pharmacyStorage persistence & JSON import/export', () => {
+  it('initializes with default zones and medications when storage is empty or corrupt', () => {
+    const emptyStorage = createMemoryStorage();
+    const initial = loadPharmacyData(emptyStorage);
+    assert.equal(initial.zones.length, ZONES.length);
+    assert.ok(initial.medications.length >= 20);
+    assert.equal(initial.pharmacyName, 'Mon Officine');
+
+    const corruptStorage = createMemoryStorage({ [PHARMACY_STORAGE_KEY]: '{not-valid-json' });
+    const recovered = loadPharmacyData(corruptStorage);
+    assert.equal(recovered.zones.length, ZONES.length);
+    assert.ok(recovered.medications.length >= 20);
+  });
+
+  it('persists edits to storage and reloads them faithfully', () => {
+    const storage = createMemoryStorage();
+    const state = cloneDefaultData();
+    state.pharmacyName = 'Pharmacie Al Amal';
+    const quickMed = createQuickMedication(
+      {
+        nomCommercial: 'Cataflam 50',
+        dci: 'Diclofénac potassique',
+        zoneId: 'general-az',
+        emplacementExact: 'Colonne 1 · Lettre C',
+        noteRapide: 'Prendre pendant le repas',
+      },
+      new Set(state.medications.map((m) => m.id))
+    );
+    state.medications.unshift(quickMed);
+
+    savePharmacyData(state, storage);
+    const reloaded = loadPharmacyData(storage);
+
+    assert.equal(reloaded.pharmacyName, 'Pharmacie Al Amal');
+    assert.equal(reloaded.medications[0].nomCommercial, 'Cataflam 50');
+    assert.equal(reloaded.medications[0].regleParticuliere, 'Prendre pendant le repas');
+  });
+
+  it('exports valid JSON and validates PC-prepared minimal JSON payloads', () => {
+    const defaults = cloneDefaultData();
+    const exported = exportPharmacyJson(defaults);
+    const parsedExport = parseAndValidatePharmacyImport(exported);
+    assert.equal(parsedExport.ok, true);
+    if (parsedExport.ok) {
+      assert.equal(parsedExport.data.zones.length, defaults.zones.length);
+      assert.equal(parsedExport.data.medications.length, defaults.medications.length);
+    }
+
+    const minimalPcJson = JSON.stringify({
+      pharmacyName: 'Pharmacie Atlas',
+      zones: [
+        {
+          id: 'comptoir-express',
+          nom: 'Comptoir Express',
+          couleur: '#BE123C',
+          ordre: 1,
+          nombreEtageres: 3,
+          typeMeuble: 'Tiroirs',
+          regleClassement: 'Par rotation quotidienne',
+        },
+      ],
+      medications: [
+        {
+          nomCommercial: 'Kardégic 75',
+          zoneId: 'comptoir-express',
+          emplacementExact: 'Tiroir 2 · Lettre K',
+        },
+      ],
+    });
+
+    const parsedMinimal = parseAndValidatePharmacyImport(minimalPcJson);
+    assert.equal(parsedMinimal.ok, true);
+    if (parsedMinimal.ok) {
+      assert.equal(parsedMinimal.data.pharmacyName, 'Pharmacie Atlas');
+      assert.equal(parsedMinimal.data.zones[0].etageres.length, 3);
+      assert.equal(parsedMinimal.data.medications[0].dci, 'Non précisée');
+    }
+
+    const badJson = parseAndValidatePharmacyImport('{"foo": 123}');
+    assert.equal(badJson.ok, false);
+  });
+
+  it('merges and replaces pharmacy databases safely with stats', () => {
+    const current = cloneDefaultData();
+    const incoming = {
+      pharmacyName: 'Pharmacie Rabat Centre',
+      zones: [
+        {
+          ...current.zones[0],
+          nom: 'Général A-Z (Comptoir)',
+        },
+        {
+          ...current.zones[0],
+          id: 'dermo-vitrines',
+          nom: 'Dermocosmétique',
+          nomCourt: 'Dermo',
+          ordre: 7,
+        },
+      ],
+      medications: [
+        {
+          ...current.medications[0],
+          emplacementExact: 'Tiroir rapide 4 · Lettre D',
+        },
+        createQuickMedication(
+          {
+            nomCommercial: 'Effaclar Duo+',
+            zoneId: 'dermo-vitrines',
+            emplacementExact: 'Étagère 2 · La Roche-Posay',
+          },
+          new Set()
+        ),
+        createQuickMedication(
+          {
+            nomCommercial: 'Orphan Med',
+            zoneId: 'non-existent-zone',
+            emplacementExact: 'Étagère 1',
+          },
+          new Set()
+        ),
+      ],
+    };
+
+    const merged = mergePharmacyData(current, incoming, 'merge');
+    assert.equal(merged.stats.zonesUpdated, 1);
+    assert.equal(merged.stats.zonesAdded, 1);
+    assert.equal(merged.stats.medsUpdated, 1);
+    assert.equal(merged.stats.medsAdded, 2);
+    assert.equal(merged.zones.length, current.zones.length + 1);
+    // Orphaned zoneId falls back to first valid zone
+    const orphan = merged.medications.find((m) => m.nomCommercial === 'Orphan Med');
+    assert.ok(orphan);
+    assert.equal(orphan.zoneId, merged.zones[0].id);
+
+    const replaced = mergePharmacyData(current, incoming, 'replace');
+    assert.equal(replaced.zones.length, 2);
+    assert.equal(replaced.medications.length, 3);
+    assert.equal(replaced.pharmacyName, 'Pharmacie Rabat Centre');
+  });
+
+  it('matches medication emplacementExact to exact shelf index in a zone', () => {
+    const generalZone = ZONES.find((z) => z.id === 'general-az')!;
+    const atbZone = ZONES.find((z) => z.id === 'atb-az')!;
+    const pommadesZone = ZONES.find((z) => z.id === 'pommades')!;
+    const collyresZone = ZONES.find((z) => z.id === 'collyres')!;
+    const frigoZone = ZONES.find((z) => z.id === 'frigo')!;
+
+    assert.equal(matchShelfIndex(generalZone, 'Tiroir rapide 1 · Lettre D'), 4);
+    assert.equal(matchShelfIndex(generalZone, 'Colonne 3 · Étagère 1 · Lettre P'), 2);
+    assert.equal(matchShelfIndex(atbZone, 'Étagère 2 · Lettre F'), 1);
+    assert.equal(matchShelfIndex(pommadesZone, 'Tiroir 3 · Lettre V'), 2);
+    assert.equal(matchShelfIndex(collyresZone, 'Bac 2 · Lettre T'), 1);
+    assert.equal(matchShelfIndex(frigoZone, 'Clayette 1 (haut) · Insulines'), 0);
+  });
+});
