@@ -18,21 +18,21 @@ export function QuickFilters({
   const isAllActive = activeZoneId === 'all';
 
   return (
-    <nav aria-label="Filtres rapides par zone" className="mx-auto max-w-6xl px-4 pt-3 pb-1 sm:px-6">
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+    <nav aria-label="Filtres par zone" className="mx-auto max-w-6xl px-4 pt-2.5 pb-1 sm:px-6">
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1">
         <button
           type="button"
           aria-pressed={isAllActive}
           onClick={() => onSelectZone('all')}
-          className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
+          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
             isAllActive
               ? 'bg-slate-950 text-white dark:bg-white dark:text-slate-950'
-              : 'border border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+              : 'border border-slate-200/90 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#121A26] dark:text-slate-200 dark:hover:bg-slate-800'
           }`}
         >
           <span>Tous</span>
           <span
-            className={`font-mono text-xs tabular-nums ${
+            className={`font-mono text-[11px] tabular-nums ${
               isAllActive ? 'text-slate-300 dark:text-slate-600' : 'text-slate-400 dark:text-slate-500'
             }`}
           >
@@ -59,16 +59,23 @@ export function QuickFilters({
                     }
                   : undefined
               }
-              className={`inline-flex min-h-[44px] items-center gap-2 rounded-xl border px-4 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold whitespace-nowrap shrink-0 transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
                 isActive
                   ? 'shadow-xs'
-                  : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
+                  : 'border-slate-200/90 bg-white text-slate-800 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#121A26] dark:text-slate-200 dark:hover:bg-slate-800'
               }`}
             >
+              {!isActive && (
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 shrink-0 rounded-xs"
+                  style={{ backgroundColor: zone.couleur }}
+                />
+              )}
               <span>{zone.nomCourt}</span>
               <span
-                className={`font-mono text-xs tabular-nums ${
-                  isActive ? 'text-white/85' : 'text-slate-400 dark:text-slate-500'
+                className={`font-mono text-[11px] tabular-nums ${
+                  isActive ? 'opacity-80' : 'text-slate-400 dark:text-slate-500'
                 }`}
               >
                 {count}

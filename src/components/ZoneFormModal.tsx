@@ -148,9 +148,9 @@ export function ZoneFormModal({
 
       <form
         onSubmit={handleSubmit}
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B] sm:rounded-3xl"
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#121A26] sm:rounded-3xl"
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200/90 px-5 py-4 dark:border-slate-800">
           <div>
             <h2 className="text-lg font-extrabold tracking-tight text-slate-950 dark:text-white">
               {isEditing ? 'Modifier la zone / meuble' : 'Nouvelle zone sur le plan'}
@@ -216,7 +216,7 @@ export function ZoneFormModal({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
               <label
                 htmlFor="zone-type"
@@ -290,7 +290,7 @@ export function ZoneFormModal({
                     aria-label={`Couleur ${preset.label}`}
                     aria-pressed={isSelected}
                     onClick={() => setCouleur(preset.hex)}
-                    className={`h-9 w-9 rounded-lg border-2 transition-transform active:scale-95 ${
+                    className={`h-11 w-11 rounded-xl border-2 transition-transform active:scale-95 ${
                       isSelected
                         ? 'scale-105 border-slate-950 ring-2 ring-slate-950/30 dark:border-white dark:ring-white/40'
                         : 'border-transparent'
@@ -299,13 +299,13 @@ export function ZoneFormModal({
                   />
                 );
               })}
-              <label className="ml-1 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
+              <label className="ml-1 flex min-h-[44px] items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-400">
                 <span>Perso :</span>
                 <input
                   type="color"
                   value={couleur}
                   onChange={(e) => setCouleur(e.target.value)}
-                  className="h-9 w-10 cursor-pointer rounded border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
+                  className="h-10 w-11 cursor-pointer rounded-lg border border-slate-300 bg-transparent p-0.5 dark:border-slate-700"
                 />
               </label>
             </div>
@@ -363,7 +363,7 @@ export function ZoneFormModal({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131C2B]">
+        <div className="flex items-center gap-2.5 border-t border-slate-200/90 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-[#121A26] sm:p-4">
           <button
             type="button"
             onClick={onClose}

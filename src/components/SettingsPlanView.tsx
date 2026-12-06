@@ -136,7 +136,7 @@ export function SettingsPlanView({
     }
 
     const { zonesAdded, zonesUpdated, medsAdded, medsUpdated } = result.stats;
-    const modeLabel = importMode === 'replace' ? 'Base remplacée' : 'Base fusionnée';
+    const modeLabel = importMode === 'replace' ? 'Données remplacées' : 'Données fusionnées';
     setImportFeedback({
       type: 'success',
       text: `${modeLabel} : ${zonesAdded} zone(s) ajoutée(s), ${zonesUpdated} mise(s) à jour · ${medsAdded} médicament(s) ajouté(s), ${medsUpdated} mis à jour.`,
@@ -157,7 +157,7 @@ export function SettingsPlanView({
     reader.onerror = () => {
       setImportFeedback({
         type: 'error',
-        text: 'Erreur lors de la lecture du fichier JSON.',
+        text: 'Erreur lors de la lecture du fichier sélectionné.',
       });
     };
     reader.readAsText(file, 'utf-8');
@@ -168,179 +168,177 @@ export function SettingsPlanView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-extrabold tracking-tight text-slate-950 dark:text-white sm:text-2xl">
-            Paramètres & Sauvegarde du Plan
+          <h1 className="text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl dark:text-white">
+            Paramètres
           </h1>
           <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-            Sauvegarde automatique locale sur cet appareil, export/import JSON et gestion des
-            meubles.
+            Réglages de l’officine, sauvegardes et gestion des rayons.
           </p>
         </div>
 
         <button
           type="button"
           onClick={onGoToPlan}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#131C2B] dark:text-slate-100"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-[#121A26] dark:text-slate-100 dark:hover:bg-slate-800"
         >
-          <span>Voir le plan interactif</span>
+          <span>Ouvrir le plan</span>
         </button>
       </div>
 
-      {/* 1. Officine Identity */}
+      {/* Group 1: Officine & Appareil */}
       <section
-        aria-label="Nom de la pharmacie"
-        className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
+        aria-label="Officine et appareil"
+        className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-[#121A26]"
       >
-        <div className="mb-3 flex items-center gap-2">
-          <Building2 className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-          <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-            Nom de l’officine
-          </h2>
-        </div>
-
-        <div className="flex flex-col gap-2.5 sm:flex-row">
-          <input
-            type="text"
-            aria-label="Nom de la pharmacie"
-            value={nameDraft}
-            onChange={(e) => setNameDraft(e.target.value)}
-            placeholder="Ex : Pharmacie Ibn Sina"
-            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-semibold text-slate-950 focus:border-[#047857] focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-          />
-          <button
-            type="button"
-            onClick={handleSaveName}
-            className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white transition-transform active:scale-[0.98] dark:bg-white dark:text-slate-950"
-          >
-            {nameSaved ? (
-              <>
-                <Check className="h-4 w-4 text-emerald-400 dark:text-emerald-700" aria-hidden="true" />
-                <span>Enregistré</span>
-              </>
-            ) : (
-              <span>Enregistrer le nom</span>
-            )}
-          </button>
-        </div>
-      </section>
-
-      {/* 1b. PWA Install & Cloud Sync */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* PWA Installation */}
-        <section
-          aria-label="Installation application smartphone PWA"
-          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
-        >
-          <div>
-            <div className="mb-2 flex items-center gap-2">
-              <Smartphone
-                className="h-4 w-4 text-[#047857] dark:text-emerald-400"
-                aria-hidden="true"
-              />
-              <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-                Application mobile (Hors ligne)
-              </h2>
-            </div>
-            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Ajoutez OfficineMap sur l’écran d’accueil pour l’ouvrir en plein écran sans
-              barre de navigateur et consulter vos fiches même si le Wi-Fi coupe.
-            </p>
-          </div>
-          <div className="mt-4">
-            <PWAInstallButton variant="card" />
-          </div>
-        </section>
-
-        {/* Cloud Sync */}
-        <section
-          aria-label="Synchronisation Cloud PC et téléphone"
-          className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
-        >
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Cloud
-                className="h-4 w-4 text-[#047857] dark:text-emerald-400"
-                aria-hidden="true"
-              />
-              <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-                Synchronisation Cloud (PC ↔ Téléphone)
-              </h2>
-            </div>
-            <span className="font-mono text-[11px] font-bold text-slate-500 dark:text-slate-400">
-              {isCloudConfigured ? 'Supabase actif' : 'Mode local'}
-            </span>
+        {/* Nom de l'officine */}
+        <div className="p-5">
+          <div className="mb-3 flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+            <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+              Nom de l’officine
+            </h2>
           </div>
 
-          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-            {isCloudConfigured
-              ? 'Synchronisation automatique activée avec le même Code Officine sur PC et smartphone.'
-              : 'Clés Supabase non configurées : sauvegarde instantanée sur localStorage active sans blocage.'}
-          </p>
-
-          <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2.5 sm:flex-row">
             <input
               type="text"
-              aria-label="Code Officine partagé"
-              value={syncCodeDraft}
-              onChange={(e) => setSyncCodeDraft(e.target.value)}
-              placeholder="mon-officine"
-              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-semibold text-slate-950 focus:border-[#047857] focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              aria-label="Nom de la pharmacie"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              placeholder="Ex : Pharmacie Ibn Sina"
+              className="h-11 w-full rounded-xl border border-slate-300 bg-[#F6F7F9] px-3.5 text-sm font-semibold text-slate-950 focus:border-[#047857] focus:bg-white focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-950"
             />
             <button
               type="button"
-              onClick={() => {
-                onUpdateSyncCode(syncCodeDraft);
-                setSyncCodeSaved(true);
-                setTimeout(() => setSyncCodeSaved(false), 1800);
-              }}
-              className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              onClick={handleSaveName}
+              className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
             >
-              {syncCodeSaved ? 'Code appliqué' : 'Appliquer le code'}
+              {nameSaved ? (
+                <>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  <span>Enregistré</span>
+                </>
+              ) : (
+                <span>Enregistrer</span>
+              )}
             </button>
           </div>
+        </div>
 
-          {isCloudConfigured && (
-            <button
-              type="button"
-              disabled={isSyncing}
-              onClick={onSyncNow}
-              className="mt-2.5 inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-white dark:text-slate-950"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{isSyncing ? 'Synchronisation…' : 'Synchroniser maintenant'}</span>
-            </button>
-          )}
+        {/* Application mobile & Synchronisation */}
+        <div className="grid grid-cols-1 divide-y divide-slate-100 lg:grid-cols-2 lg:divide-x lg:divide-y-0 dark:divide-slate-800">
+          {/* PWA Installation */}
+          <div className="flex flex-col justify-between p-5">
+            <div>
+              <div className="mb-1.5 flex items-center gap-2">
+                <Smartphone
+                  className="h-4 w-4 text-[#047857] dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+                  Application hors ligne
+                </h2>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                Installez OfficineMap sur votre écran d’accueil pour un accès direct au comptoir,
+                même sans connexion Wi-Fi.
+              </p>
+            </div>
+            <div className="mt-4">
+              <PWAInstallButton variant="card" />
+            </div>
+          </div>
 
-          {syncFeedback && (
-            <p className="mt-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-              {syncFeedback}
+          {/* Synchronisation multi-appareils */}
+          <div className="p-5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cloud
+                  className="h-4 w-4 text-[#047857] dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+                  Synchronisation multi-appareils
+                </h2>
+              </div>
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {isCloudConfigured ? 'Partage actif' : 'Enregistrement appareil'}
+              </span>
+            </div>
+
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              {isCloudConfigured
+                ? 'Utilisez le même code officine sur PC et smartphone pour garder vos rayons à jour.'
+                : 'Vos modifications sont enregistrées automatiquement sur cet appareil.'}
             </p>
-          )}
-        </section>
-      </div>
 
-      {/* 2. Export & Import JSON */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                aria-label="Code Officine partagé"
+                value={syncCodeDraft}
+                onChange={(e) => setSyncCodeDraft(e.target.value)}
+                placeholder="mon-officine"
+                className="h-11 w-full rounded-xl border border-slate-300 bg-[#F6F7F9] px-3 font-mono text-xs font-semibold text-slate-950 focus:border-[#047857] focus:bg-white focus:outline-none sm:flex-1 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:bg-slate-950"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSyncCode(syncCodeDraft);
+                  setSyncCodeSaved(true);
+                  setTimeout(() => setSyncCodeSaved(false), 1800);
+                }}
+                className="inline-flex h-11 items-center justify-center rounded-xl border border-slate-300 bg-white px-4 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                {syncCodeSaved ? 'Code appliqué' : 'Appliquer'}
+              </button>
+            </div>
+
+            {isCloudConfigured && (
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={onSyncNow}
+                className="mt-2.5 inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-xs font-bold text-white transition-colors hover:bg-[#065F46] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isSyncing ? 'Synchronisation…' : 'Synchroniser maintenant'}</span>
+              </button>
+            )}
+
+            {syncFeedback && (
+              <p className="mt-2 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                {syncFeedback}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Group 2: Sauvegarde & Transfert (Export / Import) */}
+      <section
+        aria-label="Sauvegarde et transfert"
+        className="grid grid-cols-1 divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/90 bg-white lg:grid-cols-2 lg:divide-x lg:divide-y-0 dark:divide-slate-800 dark:border-slate-800 dark:bg-[#121A26]"
+      >
         {/* Export */}
-        <section
-          aria-label="Exporter la base en JSON"
-          className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
-        >
+        <div className="flex flex-col justify-between p-5">
           <div>
-            <div className="mb-2 flex items-center gap-2">
+            <div className="mb-1.5 flex items-center gap-2">
               <FileJson className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-              <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-                Exporter la base (.json)
+              <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+                Sauvegarde du plan
               </h2>
             </div>
-            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-              Téléchargez l’ensemble de vos{' '}
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              Conservez une copie de vos{' '}
               <span className="font-mono font-bold tabular-nums">{zones.length}</span> zones,{' '}
               <span className="font-mono font-bold tabular-nums">{medications.length}</span>{' '}
-              médicaments et la maquette 3D ({layout3d.units.length} meubles) en JSON.
+              médicaments et{' '}
+              <span className="font-mono font-bold tabular-nums">{layout3d.units.length}</span>{' '}
+              meubles 3D.
             </p>
           </div>
 
@@ -348,21 +346,21 @@ export function SettingsPlanView({
             <button
               type="button"
               onClick={handleDownloadJson}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white transition-transform hover:bg-[#065F46] active:scale-[0.98]"
+              className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
             >
-              <Download className="h-4 w-4" aria-hidden="true" />
-              <span>Télécharger .json</span>
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">Exporter une sauvegarde (.json)</span>
             </button>
 
             <button
               type="button"
               onClick={handleCopyJson}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-sm font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               {copiedJson ? (
                 <>
-                  <Check className="h-4 w-4 text-[#047857]" aria-hidden="true" />
-                  <span>Copié !</span>
+                  <Check className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                  <span>Copié</span>
                 </>
               ) : (
                 <>
@@ -372,42 +370,38 @@ export function SettingsPlanView({
               )}
             </button>
           </div>
-        </section>
+        </div>
 
         {/* Import */}
-        <section
-          aria-label="Importer un fichier JSON"
-          className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
-        >
-          <div className="mb-2 flex items-center gap-2">
+        <div className="p-5">
+          <div className="mb-1.5 flex items-center gap-2">
             <Upload className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-            <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-              Importer un plan (.json)
+            <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+              Restaurer ou importer
             </h2>
           </div>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            Chargez la carte de votre pharmacie préparée sur PC en choisissant le mode :
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            Chargez un plan préparé sur un autre poste :
           </p>
 
-          {/* Merge vs Replace Mode */}
+          {/* Segmented Mode Control */}
           <div
             role="radiogroup"
-            aria-label="Mode d’importation JSON"
-            className="mt-3 grid grid-cols-2 gap-2"
+            aria-label="Mode d’importation"
+            className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-[#F6F7F9] p-1 dark:bg-slate-900"
           >
             <button
               type="button"
               role="radio"
               aria-checked={importMode === 'merge'}
               onClick={() => setImportMode('merge')}
-              className={`min-h-[48px] rounded-xl border-2 px-3 py-2 text-left transition-colors ${
+              className={`min-h-[40px] rounded-lg px-3 py-1.5 text-center text-xs font-bold transition-colors ${
                 importMode === 'merge'
-                  ? 'border-[#047857] bg-emerald-50/70 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/40 dark:text-emerald-100'
-                  : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                  ? 'bg-white text-[#047857] shadow-xs dark:bg-[#121A26] dark:text-emerald-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              <p className="text-xs font-extrabold">Fusionner</p>
-              <p className="text-[11px] opacity-80">Ajoute & met à jour sans tout effacer</p>
+              Fusionner (ajouter)
             </button>
 
             <button
@@ -415,14 +409,13 @@ export function SettingsPlanView({
               role="radio"
               aria-checked={importMode === 'replace'}
               onClick={() => setImportMode('replace')}
-              className={`min-h-[48px] rounded-xl border-2 px-3 py-2 text-left transition-colors ${
+              className={`min-h-[40px] rounded-lg px-3 py-1.5 text-center text-xs font-bold transition-colors ${
                 importMode === 'replace'
-                  ? 'border-amber-600 bg-amber-50/80 text-amber-950 dark:border-amber-400 dark:bg-amber-950/40 dark:text-amber-100'
-                  : 'border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                  ? 'bg-white text-amber-800 shadow-xs dark:bg-[#121A26] dark:text-amber-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              <p className="text-xs font-extrabold">Remplacer</p>
-              <p className="text-[11px] opacity-80">Remplace toute la base actuelle</p>
+              Remplacer tout
             </button>
           </div>
 
@@ -432,25 +425,25 @@ export function SettingsPlanView({
             accept=".json,application/json"
             onChange={handleFileChange}
             className="sr-only"
-            aria-label="Choisir un fichier JSON à importer"
+            aria-label="Importer un fichier (.json)"
           />
 
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-bold text-white transition-transform hover:bg-slate-800 active:scale-[0.98] dark:bg-white dark:text-slate-950 dark:hover:bg-slate-100"
+              className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
             >
-              <Upload className="h-4 w-4" aria-hidden="true" />
-              <span>Choisir un fichier .json</span>
+              <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">Importer un fichier (.json)</span>
             </button>
 
             <button
               type="button"
               onClick={() => setShowPasteBox((prev) => !prev)}
-              className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              className="inline-flex h-12 items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              {showPasteBox ? 'Masquer collage' : 'Coller JSON'}
+              {showPasteBox ? 'Fermer' : 'Coller le texte'}
             </button>
           </div>
 
@@ -461,7 +454,7 @@ export function SettingsPlanView({
                 value={pasteJson}
                 onChange={(e) => setPasteJson(e.target.value)}
                 placeholder='{"pharmacyName": "Ma Pharmacie", "zones": [...], "medications": [...]}'
-                className="w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-950 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="w-full rounded-xl border border-slate-300 bg-[#F6F7F9] p-3 font-mono text-xs text-slate-950 focus:border-[#047857] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               />
               <button
                 type="button"
@@ -469,7 +462,7 @@ export function SettingsPlanView({
                 onClick={() => processImportedText(pasteJson)}
                 className="inline-flex h-11 w-full items-center justify-center rounded-xl bg-[#047857] text-xs font-bold text-white disabled:opacity-40"
               >
-                Importer le texte collé ({importMode === 'replace' ? 'Remplacer' : 'Fusionner'})
+                Appliquer ({importMode === 'replace' ? 'Remplacer' : 'Fusionner'})
               </button>
             </div>
           )}
@@ -477,43 +470,43 @@ export function SettingsPlanView({
           {importFeedback && (
             <div
               role={importFeedback.type === 'error' ? 'alert' : 'status'}
-              className={`mt-3 rounded-xl border px-3.5 py-2.5 text-xs font-semibold leading-snug ${
+              className={`mt-3 rounded-xl px-3.5 py-2.5 text-xs font-semibold leading-snug ${
                 importFeedback.type === 'error'
-                  ? 'border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-100'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-100'
+                  ? 'bg-rose-50 text-rose-950 dark:bg-rose-950/50 dark:text-rose-100'
+                  : 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/50 dark:text-emerald-100'
               }`}
             >
               {importFeedback.text}
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
 
-      {/* 3. Zone & Furniture Management */}
+      {/* Group 3: Zones & Meubles */}
       <section
         aria-label="Gestion des zones et meubles"
-        className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
+        className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white dark:border-slate-800 dark:bg-[#121A26]"
       >
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-5 dark:border-slate-800">
           <div>
-            <h2 className="text-base font-extrabold text-slate-950 dark:text-white">
-              Zones & Meubles de l’officine ({sortedZones.length})
+            <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
+              Zones & meubles ({sortedZones.length})
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Modifiez l’ordre, les couleurs, les étagères ou ajoutez une nouvelle zone.
+              Ordre d’affichage, couleurs de repérage et niveaux de rangement.
             </p>
           </div>
           <button
             type="button"
             onClick={onCreateZone}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3.5 text-xs font-bold text-white hover:bg-[#065F46] active:scale-[0.98]"
+            className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#047857] px-4 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Nouvelle zone</span>
           </button>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {sortedZones.map((zone) => {
             const medCount = countsByZone[zone.id] ?? 0;
             const isConfirming = confirmDeleteZoneId === zone.id;
@@ -521,12 +514,12 @@ export function SettingsPlanView({
             return (
               <div
                 key={zone.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/60"
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5"
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold text-white tabular-nums"
-                    style={{ backgroundColor: zone.couleur }}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold tabular-nums"
+                    style={{ backgroundColor: zone.couleur, color: zone.couleurTexte }}
                   >
                     {zone.ordre}
                   </span>
@@ -534,7 +527,7 @@ export function SettingsPlanView({
                     <p className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
                       {zone.nom}
                     </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       {zone.typeMeuble} ·{' '}
                       <span className="font-mono font-semibold tabular-nums">
                         {zone.nombreEtageres}
@@ -552,7 +545,7 @@ export function SettingsPlanView({
                   <button
                     type="button"
                     onClick={() => onEditZone(zone)}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Modifier</span>
@@ -567,14 +560,14 @@ export function SettingsPlanView({
                             onDeleteZone(zone.id);
                             setConfirmDeleteZoneId(null);
                           }}
-                          className="inline-flex min-h-[40px] items-center rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
+                          className="inline-flex h-11 items-center rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
                         >
                           Confirmer
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteZoneId(null)}
-                          className="inline-flex min-h-[40px] items-center rounded-xl border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                          className="inline-flex h-11 items-center rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
                         >
                           Annuler
                         </button>
@@ -584,7 +577,7 @@ export function SettingsPlanView({
                         type="button"
                         aria-label={`Supprimer la zone ${zone.nom}`}
                         onClick={() => setConfirmDeleteZoneId(zone.id)}
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-300"
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -596,18 +589,18 @@ export function SettingsPlanView({
         </div>
       </section>
 
-      {/* 4. Reset to demo defaults */}
+      {/* Group 4: Réinitialisation */}
       <section
         aria-label="Réinitialisation des données"
-        className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-[#131C2B]"
+        className="rounded-2xl border border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-[#121A26]"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-extrabold text-slate-950 dark:text-white">
-              Réinitialiser aux données d’exemple
+              Rétablir le catalogue initial
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
-              Restaure les 6 zones et 24 médicaments Maroc d’origine dans le stockage local.
+              Restaure les zones et fiches médicaments d’origine sur cet appareil.
             </p>
           </div>
 
@@ -615,7 +608,7 @@ export function SettingsPlanView({
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 dark:text-rose-300">
                 <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                Tout écraser ?
+                Tout remplacer ?
               </span>
               <button
                 type="button"
@@ -624,17 +617,17 @@ export function SettingsPlanView({
                   setConfirmReset(false);
                   setImportFeedback({
                     type: 'success',
-                    text: 'Données d’exemple restaurées avec succès.',
+                    text: 'Catalogue initial rétabli avec succès.',
                   });
                 }}
-                className="inline-flex min-h-[42px] items-center rounded-xl bg-rose-600 px-3.5 text-xs font-bold text-white hover:bg-rose-700"
+                className="inline-flex h-11 items-center rounded-xl bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700"
               >
-                Confirmer la réinitialisation
+                Confirmer
               </button>
               <button
                 type="button"
                 onClick={() => setConfirmReset(false)}
-                className="inline-flex min-h-[42px] items-center rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                className="inline-flex h-11 items-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 Annuler
               </button>
@@ -643,10 +636,10 @@ export function SettingsPlanView({
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-800 hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200"
+              className="inline-flex h-11 items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 text-xs font-bold text-rose-800 transition-colors hover:bg-rose-100 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200"
             >
               <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              <span>Réinitialiser la base</span>
+              <span>Réinitialiser</span>
             </button>
           )}
         </div>

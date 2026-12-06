@@ -189,17 +189,17 @@ export function MedicationFormModal({
 
       <form
         onSubmit={handleSubmit}
-        className="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B] sm:rounded-3xl"
+        className="relative z-10 flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#121A26] sm:rounded-3xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200/90 px-5 py-4 dark:border-slate-800">
           <div className="min-w-0">
             <h2 className="text-lg font-extrabold tracking-tight text-slate-950 dark:text-white">
-              {isEditing ? 'Modifier le médicament' : 'Ajout rapide (10 secondes)'}
+              {isEditing ? 'Modifier le médicament' : 'Ajouter un médicament'}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {isEditing
-                ? 'Mettez à jour son emplacement ou ses conseils au comptoir.'
+                ? 'Mettez à jour l’emplacement ou les conseils au comptoir.'
                 : 'Enregistré immédiatement sur cet appareil.'}
             </p>
           </div>
@@ -572,7 +572,7 @@ export function MedicationFormModal({
         </div>
 
         {/* Bottom Action Footer */}
-        <div className="flex items-center gap-2.5 border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131C2B]">
+        <div className="flex items-center gap-2.5 border-t border-slate-200/90 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-[#121A26] sm:p-4">
           <button
             type="button"
             onClick={onClose}

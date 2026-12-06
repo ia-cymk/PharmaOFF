@@ -41,16 +41,17 @@ interface MedicationDetailContentProps {
   onDelete?: (medicationId: string) => void;
   onClose?: () => void;
   showCloseButton?: boolean;
+  actionsInBottomBar?: boolean;
 }
 
-function getPregnancyTone(status: StatutGrossesse): string {
+function getPregnancyAccent(status: StatutGrossesse): string {
   switch (status) {
     case 'Autorisé':
-      return 'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-100';
+      return 'text-emerald-800 dark:text-emerald-300';
     case 'Prudence':
-      return 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100';
+      return 'text-amber-800 dark:text-amber-300';
     case 'Contre-indiqué':
-      return 'border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-100';
+      return 'text-rose-700 dark:text-rose-300';
   }
 }
 
@@ -66,11 +67,11 @@ export function MedicationDetailContent({
   onDelete,
   onClose,
   showCloseButton = false,
+  actionsInBottomBar = false,
 }: MedicationDetailContentProps) {
   const [showEquivalents, setShowEquivalents] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  // Reset toggles when switching medication
   useEffect(() => {
     setShowEquivalents(false);
     setConfirmDelete(false);
@@ -86,19 +87,32 @@ export function MedicationDetailContent({
 
   return (
     <div className="flex flex-col">
-      {/* Top Location Header Block */}
+      {/* Zone Color Top Accent Bar */}
       <div
-        className="px-5 py-4"
-        style={{ backgroundColor: zone.couleur, color: zone.couleurTexte }}
-      >
+        aria-hidden="true"
+        className="h-1.5 w-full shrink-0"
+        style={{ backgroundColor: zone.couleur }}
+      />
+
+      {/* Clean Location & Utility Header */}
+      <div className="border-b border-slate-100 px-5 pt-4 pb-3.5 dark:border-slate-800">
         <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-white/90">
-              <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{zone.nom}</span>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-bold"
+                style={{ backgroundColor: zone.couleur, color: zone.couleurTexte }}
+              >
+                <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>{zone.nom}</span>
+              </span>
             </div>
-            <p className="mt-1 font-mono text-lg font-bold tracking-tight text-white tabular-nums sm:text-xl">
+
+            <p className="mt-2 font-mono text-base font-bold tracking-tight text-slate-950 tabular-nums sm:text-lg dark:text-white">
               {medication.emplacementExact}
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              {zone.descriptionPhysique}
             </p>
           </div>
 
@@ -106,55 +120,53 @@ export function MedicationDetailContent({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fermer la fiche médicament"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-black/20 text-white transition-colors hover:bg-black/30 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              aria-label="Fermer la fiche"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-[#F6F7F9] text-slate-700 transition-colors hover:bg-slate-200/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
           )}
         </div>
 
-        <p className="mt-2 text-xs leading-relaxed text-white/90">
-          {zone.descriptionPhysique}
-        </p>
-
-        {/* Action Strip inside Location Header: Voir en 3D + Voir sur le plan + Modifier + Supprimer */}
-        {(onViewIn3D || onViewOnPlan || onEdit || onDelete) && (
+        {/* Utility / Map Actions */}
+        {(onEdit || onDelete || (!actionsInBottomBar && (onViewIn3D || onViewOnPlan))) && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {onViewIn3D && (
+            {!actionsInBottomBar && onViewIn3D && (
               <button
                 type="button"
                 onClick={() => onViewIn3D(medication)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-white px-3 text-xs font-extrabold text-slate-950 shadow-xs transition-transform active:scale-[0.98]"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#047857] px-3.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
               >
-                <Box className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
-                <span>Voir en 3D</span>
+                <Box className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Localiser en 3D</span>
               </button>
             )}
-            {onViewOnPlan && (
+            {!actionsInBottomBar && onViewOnPlan && (
               <button
                 type="button"
                 onClick={() => onViewOnPlan(medication)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/20 px-3 text-xs font-bold text-white transition-colors hover:bg-black/30"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
               >
-                <Map className="h-3.5 w-3.5" aria-hidden="true" />
+                <Map className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
                 <span>Plan 2D</span>
               </button>
             )}
+
             {onEdit && (
               <button
                 type="button"
                 onClick={() => onEdit(medication)}
                 aria-label={`Modifier ${medication.nomCommercial}`}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-black/20 px-3 text-xs font-bold text-white transition-colors hover:bg-black/30"
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Modifier</span>
               </button>
             )}
+
             {onDelete &&
               (confirmDelete ? (
-                <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/30 p-1">
+                <div className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 p-1 dark:border-rose-900 dark:bg-rose-950/50">
                   <button
                     type="button"
                     onClick={() => {
@@ -163,12 +175,12 @@ export function MedicationDetailContent({
                     }}
                     className="min-h-[32px] rounded-lg bg-rose-600 px-2.5 text-xs font-bold text-white hover:bg-rose-700"
                   >
-                    Confirmer suppression
+                    Supprimer
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
-                    className="min-h-[32px] rounded-lg px-2 text-xs font-semibold text-white/90 hover:bg-white/10"
+                    className="min-h-[32px] rounded-lg px-2 text-xs font-semibold text-slate-700 hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     Annuler
                   </button>
@@ -178,7 +190,7 @@ export function MedicationDetailContent({
                   type="button"
                   onClick={() => setConfirmDelete(true)}
                   aria-label={`Supprimer ${medication.nomCommercial}`}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-xl bg-black/20 px-2.5 text-xs font-bold text-white/90 transition-colors hover:bg-rose-700/80"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-rose-700 transition-colors hover:border-rose-200 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-900 dark:text-rose-300 dark:hover:bg-rose-950/40"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Supprimer</span>
@@ -196,14 +208,14 @@ export function MedicationDetailContent({
             <h2 className="text-2xl font-extrabold tracking-tight text-slate-950 dark:text-white">
               {medication.nomCommercial}
             </h2>
-            <span className="font-mono text-sm font-semibold text-slate-700 tabular-nums dark:text-slate-300">
+            <span className="font-mono text-sm font-semibold text-slate-600 tabular-nums dark:text-slate-300">
               {medication.dosage}
             </span>
           </div>
-          <p className="mt-1 text-base font-semibold text-slate-700 dark:text-slate-300">
+          <p className="mt-0.5 text-base font-semibold text-slate-700 dark:text-slate-300">
             {medication.dci}
           </p>
-          <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400">
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             <span>{medication.formeGalenique}</span>
             <span className="mx-1.5" aria-hidden="true">
               ·
@@ -212,42 +224,36 @@ export function MedicationDetailContent({
           </p>
         </div>
 
-        {/* 4 Quick Visual Alert Tiles */}
+        {/* Unified Hairline 2x2 Delivery Summary Strip (no 4-card clutter) */}
         <div
-          aria-label="Alertes rapides de délivrance"
-          className="grid grid-cols-2 gap-2"
+          aria-label="Points clés de délivrance"
+          className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200/90 bg-slate-200/90 dark:border-slate-800 dark:bg-slate-800"
         >
           {/* Moment de prise */}
-          <div className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-900/70">
+          <div className="flex items-start gap-2.5 bg-white p-3 dark:bg-[#121A26]">
             {medication.momentPrise === 'Pendant repas' ? (
               <Utensils
-                className="mt-0.5 h-4 w-4 shrink-0 text-slate-700 dark:text-slate-300"
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
                 aria-hidden="true"
               />
             ) : (
               <Clock
-                className="mt-0.5 h-4 w-4 shrink-0 text-slate-700 dark:text-slate-300"
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
                 aria-hidden="true"
               />
             )}
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                Moment de prise
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Prise
               </p>
-              <p className="text-xs font-extrabold text-slate-950 dark:text-white">
+              <p className="text-xs font-bold text-slate-950 dark:text-white">
                 {medication.momentPrise}
               </p>
             </div>
           </div>
 
-          {/* Conservation / Frigo */}
-          <div
-            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${
-              isColdChain
-                ? 'border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-100'
-                : 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100'
-            }`}
-          >
+          {/* Conservation */}
+          <div className="flex items-start gap-2.5 bg-white p-3 dark:bg-[#121A26]">
             {isColdChain ? (
               <Snowflake
                 className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300"
@@ -255,43 +261,63 @@ export function MedicationDetailContent({
               />
             ) : (
               <Thermometer
-                className="mt-0.5 h-4 w-4 shrink-0 text-slate-600 dark:text-slate-400"
+                className="mt-0.5 h-4 w-4 shrink-0 text-slate-500 dark:text-slate-400"
                 aria-hidden="true"
               />
             )}
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold opacity-75">Conservation</p>
-              <p className="text-xs font-extrabold">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Conservation
+              </p>
+              <p
+                className={`text-xs font-bold ${
+                  isColdChain
+                    ? 'text-sky-800 dark:text-sky-300'
+                    : 'text-slate-950 dark:text-white'
+                }`}
+              >
                 {isColdChain ? 'Frigo (2°C – 8°C)' : 'Temp. ambiante'}
               </p>
             </div>
           </div>
 
           {/* Grossesse */}
-          <div
-            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${getPregnancyTone(
-              medication.grossesse
-            )}`}
-          >
-            <Baby className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <div className="flex items-start gap-2.5 bg-white p-3 dark:bg-[#121A26]">
+            <Baby
+              className={`mt-0.5 h-4 w-4 shrink-0 ${getPregnancyAccent(medication.grossesse)}`}
+              aria-hidden="true"
+            />
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold opacity-80">Grossesse</p>
-              <p className="text-xs font-extrabold">{medication.grossesse}</p>
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Grossesse
+              </p>
+              <p className={`text-xs font-bold ${getPregnancyAccent(medication.grossesse)}`}>
+                {medication.grossesse}
+              </p>
             </div>
           </div>
 
-          {/* Ordonnance / Tableau A */}
-          <div
-            className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 ${
-              requiresPrescription
-                ? 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100'
-                : 'border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-100'
-            }`}
-          >
-            <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          {/* Délivrance */}
+          <div className="flex items-start gap-2.5 bg-white p-3 dark:bg-[#121A26]">
+            <FileCheck2
+              className={`mt-0.5 h-4 w-4 shrink-0 ${
+                requiresPrescription
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : 'text-emerald-700 dark:text-emerald-300'
+              }`}
+              aria-hidden="true"
+            />
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold opacity-80">Délivrance</p>
-              <p className="text-xs font-extrabold leading-tight">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Délivrance
+              </p>
+              <p
+                className={`text-xs font-bold leading-tight ${
+                  requiresPrescription
+                    ? 'text-amber-800 dark:text-amber-300'
+                    : 'text-emerald-800 dark:text-emerald-300'
+                }`}
+              >
                 {medication.ordonnance}
               </p>
             </div>
@@ -301,10 +327,10 @@ export function MedicationDetailContent({
         {/* Special rule */}
         {medication.regleParticuliere && (
           <div
-            className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm font-semibold ${
+            className={`flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-semibold ${
               isColdChain
-                ? 'border-sky-200 bg-sky-50 text-sky-950 dark:border-sky-800/70 dark:bg-sky-950/50 dark:text-sky-100'
-                : 'border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100'
+                ? 'bg-sky-50 text-sky-950 dark:bg-sky-950/45 dark:text-sky-100'
+                : 'bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100'
             }`}
           >
             {isColdChain ? (
@@ -318,7 +344,7 @@ export function MedicationDetailContent({
                 aria-hidden="true"
               />
             )}
-            <span>{medication.regleParticuliere}</span>
+            <span className="leading-snug">{medication.regleParticuliere}</span>
           </div>
         )}
 
@@ -334,7 +360,7 @@ export function MedicationDetailContent({
             </h3>
           </div>
 
-          <ul className="space-y-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
+          <ul className="space-y-2 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
             <li className="flex items-start gap-2.5">
               <span
                 aria-hidden="true"
@@ -355,7 +381,7 @@ export function MedicationDetailContent({
               />
               <div>
                 <span className="font-bold text-slate-950 dark:text-white">
-                  Durée & règles de prise :{' '}
+                  Durée & prise :{' '}
                 </span>
                 <span>{medication.dureeEtRegles}</span>
               </div>
@@ -368,21 +394,21 @@ export function MedicationDetailContent({
               />
               <div>
                 <span className="font-bold text-slate-950 dark:text-white">
-                  Effets indésirables fréquents :{' '}
+                  Effets fréquents :{' '}
                 </span>
                 <span>{medication.effetsIndesirables}</span>
               </div>
             </li>
           </ul>
 
-          {/* Phrase type au comptoir (FR / Darija) */}
-          <div className="mt-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 dark:border-emerald-900/70 dark:bg-emerald-950/30">
-            <div className="mb-2 flex items-center gap-1.5 text-xs font-extrabold text-emerald-900 dark:text-emerald-300">
+          {/* Phrase comptoir FR / Darija */}
+          <div className="mt-4 rounded-xl bg-emerald-50/80 p-3.5 dark:bg-emerald-950/30">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-300">
               <MessageSquareQuote className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Phrase type au comptoir (FR / Darija)</span>
+              <span>Phrase comptoir (FR / Darija)</span>
             </div>
-            <div className="space-y-2 text-sm leading-snug">
-              <div className="grid grid-cols-[46px_1fr] items-baseline gap-x-2">
+            <div className="space-y-2 text-sm leading-relaxed">
+              <div className="grid grid-cols-[54px_1fr] items-baseline gap-x-2">
                 <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300">
                   FR
                 </span>
@@ -390,7 +416,7 @@ export function MedicationDetailContent({
                   {medication.phraseComptoir.fr}
                 </p>
               </div>
-              <div className="grid grid-cols-[46px_1fr] items-baseline gap-x-2 border-t border-emerald-200/80 pt-2 dark:border-emerald-900/70">
+              <div className="grid grid-cols-[54px_1fr] items-baseline gap-x-2 border-t border-emerald-200/70 pt-2 dark:border-emerald-900/60">
                 <span className="font-mono text-xs font-bold text-emerald-800 dark:text-emerald-300">
                   Darija
                 </span>
@@ -402,23 +428,23 @@ export function MedicationDetailContent({
           </div>
         </section>
 
-        {/* Médicaments équivalents / Même DCI */}
+        {/* Même molécule (DCI) */}
         <section
-          aria-label="Médicaments équivalents même DCI"
+          aria-label="Même molécule (DCI)"
           className="border-t border-slate-100 pt-4 dark:border-slate-800"
         >
           <button
             type="button"
             aria-expanded={showEquivalents}
             onClick={() => setShowEquivalents((prev) => !prev)}
-            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-[13px] font-bold text-slate-900 transition-colors hover:bg-slate-100 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] sm:text-sm dark:border-slate-700 dark:bg-slate-900/80 dark:text-white dark:hover:bg-slate-800"
+            className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-[#F6F7F9] px-3.5 py-2.5 text-left text-sm font-bold text-slate-900 transition-colors hover:bg-slate-200/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
           >
-            <span className="flex items-center gap-2 min-w-0">
+            <span className="flex min-w-0 items-center gap-2">
               <GitCompareArrows
                 className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
                 aria-hidden="true"
               />
-              <span className="whitespace-nowrap">Médicaments équivalents / Même DCI</span>
+              <span className="truncate">Même molécule (DCI)</span>
               <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
                 ({equivalents.length})
               </span>
@@ -431,15 +457,14 @@ export function MedicationDetailContent({
           </button>
 
           {showEquivalents && (
-            <div className="mt-2.5 space-y-2">
+            <div className="mt-2 overflow-hidden rounded-xl border border-slate-200/90 divide-y divide-slate-100 dark:border-slate-800 dark:divide-slate-800">
               {equivalents.length === 0 ? (
-                <p className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                <p className="px-3.5 py-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   Aucun autre équivalent contenant{' '}
                   <span className="font-bold text-slate-900 dark:text-white">
                     {medication.dci}
                   </span>{' '}
-                  n’est enregistré dans cette base de démonstration. Cherchez cette DCI
-                  dans le logiciel de l’officine en cas de rupture.
+                  n’est enregistré ici. Vérifiez cette DCI dans votre logiciel en cas de rupture.
                 </p>
               ) : (
                 equivalents.map((eq) => {
@@ -449,7 +474,7 @@ export function MedicationDetailContent({
                       key={eq.id}
                       type="button"
                       onClick={() => onSelectMedication?.(eq)}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-left transition-colors hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700 dark:hover:bg-slate-800/80"
+                      className="flex min-h-[52px] w-full items-center justify-between gap-3 bg-white px-3.5 py-2.5 text-left transition-colors hover:bg-slate-50 dark:bg-[#121A26] dark:hover:bg-slate-800/60"
                     >
                       <div className="min-w-0">
                         <div className="flex items-baseline gap-2">
@@ -461,13 +486,13 @@ export function MedicationDetailContent({
                           </span>
                         </div>
                         {eqZone && (
-                          <p className="mt-0.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                             <span
                               className="mr-1.5 inline-block h-2 w-2 rounded-xs align-middle"
                               style={{ backgroundColor: eqZone.couleur }}
                               aria-hidden="true"
                             />
-                            <span className="font-semibold">{eqZone.nom}</span>
+                            <span className="font-semibold">{eqZone.nomCourt}</span>
                             <span className="mx-1.5" aria-hidden="true">
                               ·
                             </span>
@@ -490,19 +515,19 @@ export function MedicationDetailContent({
         {/* Questions réflexes */}
         {medication.questionsPatient.length > 0 && (
           <section
-            aria-label="Questions réflexes à poser"
+            aria-label="Questions avant délivrance"
             className="border-t border-slate-100 pt-4 dark:border-slate-800"
           >
             <div className="mb-2 flex items-center gap-2">
-              <HelpCircle className="h-4 w-4 text-slate-600 dark:text-slate-400" aria-hidden="true" />
+              <HelpCircle className="h-4 w-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
               <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                Questions réflexes avant délivrance
+                À vérifier avant de délivrer
               </h3>
             </div>
             <ul className="space-y-1.5 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
               {medication.questionsPatient.map((question) => (
                 <li key={question} className="flex items-start gap-2">
-                  <span aria-hidden="true" className="mt-1 text-slate-400">
+                  <span aria-hidden="true" className="mt-0.5 text-slate-400">
                     –
                   </span>
                   <span>{question}</span>
@@ -512,9 +537,9 @@ export function MedicationDetailContent({
           </section>
         )}
 
-        {/* Vigilance Alert */}
+        {/* Point de vigilance */}
         {medication.alerteVigilance && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-950 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-100">
+          <div className="flex items-start gap-2.5 rounded-xl bg-rose-50 px-3.5 py-3 text-sm text-rose-950 dark:bg-rose-950/40 dark:text-rose-100">
             <ShieldAlert
               className="mt-0.5 h-4 w-4 shrink-0 text-rose-700 dark:text-rose-300"
               aria-hidden="true"
@@ -571,6 +596,8 @@ export function MobileMedicationSheet({
 }: MobileMedicationSheetProps) {
   if (!medication || !zone) return null;
 
+  const hasMapActions = Boolean(onViewIn3D || onViewOnPlan);
+
   return (
     <div
       role="dialog"
@@ -582,15 +609,15 @@ export function MobileMedicationSheet({
     >
       <button
         type="button"
-        aria-label="Fermer en touchant l’arrière-plan"
+        aria-label="Fermer la fenêtre"
         onClick={onClose}
         className="absolute inset-0 cursor-default"
       />
 
-      <div className="relative z-10 flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#131C2B] sm:rounded-3xl">
+      <div className="relative z-10 flex max-h-[90dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl dark:bg-[#121A26] sm:rounded-3xl">
         {/* Grab handle on mobile */}
-        <div className="flex justify-center bg-white py-2.5 dark:bg-[#131C2B] sm:hidden">
-          <div className="h-1.5 w-11 rounded-full bg-slate-300 dark:bg-slate-700" />
+        <div className="flex justify-center bg-white py-2 dark:bg-[#121A26] sm:hidden">
+          <div className="h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700" />
         </div>
 
         {/* Scrollable body */}
@@ -607,18 +634,44 @@ export function MobileMedicationSheet({
             onDelete={onDelete}
             onClose={onClose}
             showCloseButton
+            actionsInBottomBar={hasMapActions}
           />
         </div>
 
-        {/* Thumb-zone bottom close action */}
-        <div className="border-t border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-[#131C2B]">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-12 w-full items-center justify-center rounded-xl bg-slate-950 text-sm font-bold text-white transition-transform active:scale-[0.98] dark:bg-white dark:text-slate-950"
-          >
-            Fermer la fiche
-          </button>
+        {/* Thumb-zone bottom action bar: Primary 3D + Plan 2D */}
+        <div className="flex items-center gap-2.5 border-t border-slate-200/90 bg-white px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] dark:border-slate-800 dark:bg-[#121A26] sm:pb-3.5">
+          {hasMapActions ? (
+            <>
+              {onViewOnPlan && (
+                <button
+                  type="button"
+                  onClick={() => onViewOnPlan(medication)}
+                  className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Map className="h-4 w-4 text-slate-600 dark:text-slate-300" aria-hidden="true" />
+                  <span>Plan 2D</span>
+                </button>
+              )}
+              {onViewIn3D && (
+                <button
+                  type="button"
+                  onClick={() => onViewIn3D(medication)}
+                  className="inline-flex h-12 flex-[1.5] items-center justify-center gap-2 rounded-xl bg-[#047857] px-4 text-sm font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                >
+                  <Box className="h-4 w-4" aria-hidden="true" />
+                  <span>Localiser en 3D</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-12 w-full items-center justify-center rounded-xl bg-slate-950 text-sm font-bold text-white transition-transform active:scale-[0.98] dark:bg-white dark:text-slate-950"
+            >
+              Fermer
+            </button>
+          )}
         </div>
       </div>
     </div>
