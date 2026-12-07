@@ -1,9 +1,11 @@
-import type { Medication, Zone } from './pharmacyData';
+import type { Medication, ShelfSection, Zone } from './pharmacyData';
 import {
   extractSearchInitial,
   inferProbableZoneId,
   normalizeText,
 } from '../utils/fuzzySearch';
+
+export type { ShelfSection };
 
 export type Furniture3DType =
   | 'counter'
@@ -88,6 +90,8 @@ export interface Resolved3DTarget {
   compartmentType: CompartmentType;
   /** 1-based index */
   compartmentIndex: number;
+  /** Optional horizontal shelf section (defaults visually to center 'milieu') */
+  sectionEtagere?: ShelfSection;
   aisle: AisleId;
   label: string;
 }
@@ -677,15 +681,45 @@ export function formatCompartmentName(
   return `Étagère ${index}`;
 }
 
+export function sanitizeShelfSection(raw: unknown): ShelfSection | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'gauche' || normalized === 'milieu' || normalized === 'droite') {
+    return normalized;
+  }
+  return undefined;
+}
+
+export function formatShelfSectionLabel(section?: ShelfSection): string {
+  if (section === 'gauche') return 'Gauche';
+  if (section === 'droite') return 'Droite';
+  return 'Milieu';
+}
+
+/**
+ * Returns the normalized horizontal offset along a furniture unit's local X axis
+ * when facing the unit's front face (-1/3 = Gauche, 0 = Milieu, +1/3 = Droite).
+ */
+export function getShelfSectionOffsetRatio(section?: ShelfSection): number {
+  if (section === 'gauche') return -1 / 3;
+  if (section === 'droite') return 1 / 3;
+  return 0;
+}
+
 export function formatFull3DLocation(
   unit: Furniture3DUnit,
   type: CompartmentType,
-  index: number
+  index: number,
+  section?: ShelfSection
 ): string {
-  if (unit.type === 'counter' || type === 'unit') {
-    return `Tiroir Comptoir ${index}`;
+  const base =
+    unit.type === 'counter' || type === 'unit'
+      ? `Tiroir Comptoir ${index}`
+      : `${unit.name} · ${formatCompartmentName(unit, type, index)}`;
+  if (section && type === 'shelf') {
+    return `${base} · ${formatShelfSectionLabel(section)}`;
   }
-  return `${unit.name} · ${formatCompartmentName(unit, type, index)}`;
+  return base;
 }
 
 /**
@@ -893,10 +927,14 @@ export function resolveMedication3DLocation(
       compType === 'shelf' ? Math.max(1, unit.shelvesCount) : Math.max(1, unit.drawersCount);
     const clampedIndex = Math.max(1, Math.min(maxCount, Math.round(preferredIndex || 1)));
 
+    const resolvedSection =
+      compType === 'shelf' ? sanitizeShelfSection(med.sectionEtagere) : undefined;
+
     return {
       unitId: unit.id,
       compartmentType: compType,
       compartmentIndex: clampedIndex,
+      sectionEtagere: resolvedSection,
       aisle: unit.aisle,
       label: formatFull3DLocation(unit, compType, clampedIndex),
     };

@@ -437,5 +437,75 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       assert.deepEqual(merged.favoriteIds, ['smecta-3g', 'doliprane-1000', 'flagyl-500']);
     }
   });
+
+  it('persists and imports/exports sectionEtagere while staying backward-compatible with legacy medications', () => {
+    const storage = createMemoryStorage();
+    const state = cloneDefaultData();
+    const batchMed = createQuickMedication(
+      {
+        nomCommercial: 'Cicafalte+ Crème',
+        dosage: '100 ml',
+        dci: 'Sucralfate + Cu/Zn',
+        zoneId: 'parapharmacie',
+        emplacementExact: 'Linéaire Parapharmacie · Étagère 3 · Droite',
+        furniture3dId: 'parapharmacie',
+        compartmentType: 'shelf',
+        compartmentIndex: 3,
+        sectionEtagere: 'droite',
+      },
+      new Set(state.medications.map((m) => m.id))
+    );
+    assert.equal(batchMed.sectionEtagere, 'droite');
+    state.medications.unshift(batchMed);
+
+    savePharmacyData(state, storage);
+    const reloaded = loadPharmacyData(storage);
+    assert.equal(reloaded.medications[0].sectionEtagere, 'droite');
+
+    // Legacy medications without sectionEtagere remain cleanly undefined (centered in 3D)
+    const legacyDoliprane = reloaded.medications.find((m) => m.id === 'doliprane-1000');
+    assert.ok(legacyDoliprane);
+    assert.equal(legacyDoliprane.sectionEtagere, undefined);
+
+    // JSON export/import round-trip preserves valid sectionEtagere and ignores invalid values
+    const exported = exportPharmacyJson(reloaded);
+    const parsedExport = parseAndValidatePharmacyImport(exported);
+    assert.equal(parsedExport.ok, true);
+    if (parsedExport.ok) {
+      assert.equal(parsedExport.data.medications[0].sectionEtagere, 'droite');
+    }
+
+    const legacyImportJson = JSON.stringify({
+      pharmacyName: 'Officine Rétro',
+      zones: [state.zones[0]],
+      medications: [
+        {
+          nomCommercial: 'Ancien Produit',
+          zoneId: state.zones[0].id,
+          emplacementExact: 'Étagère 2',
+        },
+        {
+          nomCommercial: 'Produit Gauche',
+          zoneId: state.zones[0].id,
+          emplacementExact: 'Étagère 2 · Gauche',
+          sectionEtagere: 'gauche',
+        },
+        {
+          nomCommercial: 'Produit Section Invalide',
+          zoneId: state.zones[0].id,
+          emplacementExact: 'Étagère 2',
+          sectionEtagere: 'nord-ouest',
+        },
+      ],
+    });
+    const parsedLegacy = parseAndValidatePharmacyImport(legacyImportJson);
+    assert.equal(parsedLegacy.ok, true);
+    if (parsedLegacy.ok) {
+      assert.equal(parsedLegacy.data.medications[0].sectionEtagere, undefined);
+      assert.equal(parsedLegacy.data.medications[1].sectionEtagere, 'gauche');
+      assert.equal(parsedLegacy.data.medications[2].sectionEtagere, undefined);
+    }
+  });
 });
+
 

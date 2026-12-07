@@ -8,12 +8,15 @@ import {
   cloneDefault3DLayout,
   formatCompact3DLocationBadge,
   formatFull3DLocation,
+  formatShelfSectionLabel,
   getCameraViewForUnit,
   getFocusedUnitIds,
+  getShelfSectionOffsetRatio,
   getUnitZoneColor,
   inferFallback3DLocation,
   resolveMedication3DLocation,
   sanitizePharmacy3DLayout,
+  sanitizeShelfSection,
 } from './pharmacy3dLayout.ts';
 import { MEDICATIONS, ZONES } from './pharmacyData.ts';
 
@@ -369,4 +372,59 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(frigoFallback.zoneId, 'frigo');
     assert.equal(frigoFallback.unitId, 'frigo');
   });
+
+  it('supports horizontal shelf sections (gauche/milieu/droite) with backward-compatible center defaults', () => {
+    const layout = cloneDefault3DLayout();
+    const para = layout.units.find((u) => u.id === 'parapharmacie')!;
+
+    assert.equal(sanitizeShelfSection('gauche'), 'gauche');
+    assert.equal(sanitizeShelfSection('Milieu'), 'milieu');
+    assert.equal(sanitizeShelfSection('DROITE'), 'droite');
+    assert.equal(sanitizeShelfSection('invalid'), undefined);
+    assert.equal(sanitizeShelfSection(undefined), undefined);
+
+    assert.equal(formatShelfSectionLabel('gauche'), 'Gauche');
+    assert.equal(formatShelfSectionLabel('milieu'), 'Milieu');
+    assert.equal(formatShelfSectionLabel('droite'), 'Droite');
+    assert.equal(formatShelfSectionLabel(undefined), 'Milieu');
+
+    assert.ok(getShelfSectionOffsetRatio('gauche') < -0.3);
+    assert.equal(getShelfSectionOffsetRatio('milieu'), 0);
+    assert.equal(getShelfSectionOffsetRatio(undefined), 0);
+    assert.ok(getShelfSectionOffsetRatio('droite') > 0.3);
+
+    assert.equal(
+      formatFull3DLocation(para, 'shelf', 2, 'gauche'),
+      'Linéaire Parapharmacie · Étagère 2 · Gauche'
+    );
+    assert.equal(
+      formatFull3DLocation(para, 'shelf', 2),
+      'Linéaire Parapharmacie · Étagère 2'
+    );
+
+    const medWithSection = {
+      ...MEDICATIONS[0],
+      zoneId: 'parapharmacie',
+      furniture3dId: 'parapharmacie',
+      compartmentType: 'shelf' as const,
+      compartmentIndex: 3,
+      sectionEtagere: 'droite' as const,
+    };
+    const resolvedWithSec = resolveMedication3DLocation(medWithSection, layout)!;
+    assert.equal(resolvedWithSec.sectionEtagere, 'droite');
+
+    // Legacy medication without sectionEtagere resolves normally with undefined section (center)
+    const legacyShelfMed = {
+      ...MEDICATIONS[0],
+      zoneId: 'parapharmacie',
+      furniture3dId: 'parapharmacie',
+      compartmentType: 'shelf' as const,
+      compartmentIndex: 3,
+      sectionEtagere: undefined,
+    };
+    const resolvedLegacy = resolveMedication3DLocation(legacyShelfMed, layout)!;
+    assert.equal(resolvedLegacy.sectionEtagere, undefined);
+    assert.equal(getShelfSectionOffsetRatio(resolvedLegacy.sectionEtagere), 0);
+  });
 });
+

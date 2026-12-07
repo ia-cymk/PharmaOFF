@@ -625,6 +625,10 @@ export default function App() {
         emplacementExact:
           input.emplacementExact ||
           `Lettre ${input.nomCommercial.charAt(0).toUpperCase()}`,
+        furniture3dId: input.furniture3dId ?? prev.furniture3dId,
+        compartmentType: input.compartmentType ?? prev.compartmentType,
+        compartmentIndex: input.compartmentIndex ?? prev.compartmentIndex,
+        sectionEtagere: input.sectionEtagere,
         regleParticuliere: input.noteRapide || undefined,
         momentPrise: input.momentPrise ?? prev.momentPrise,
         frigo: input.frigo ?? prev.frigo,
@@ -661,6 +665,45 @@ export default function App() {
     setEditingMed(null);
     setMedForm3DPrefill(null);
     setMedFormDefaultName(undefined);
+  };
+
+  const handleQuickBatchAddMedication = (input: QuickMedicationInput) => {
+    setPharmacyData((curr) => {
+      const existingIds = new Set(curr.medications.map((m) => m.id));
+      const created = createQuickMedication(input, existingIds);
+      return {
+        ...curr,
+        medications: [created, ...curr.medications],
+      };
+    });
+  };
+
+  const handleMoveMedicationToCompartment = (
+    medicationId: string,
+    destination: PlaceMedication3DPrefill
+  ) => {
+    let movedMed: Medication | null = null;
+    setPharmacyData((curr) => ({
+      ...curr,
+      medications: curr.medications.map((m) => {
+        if (m.id !== medicationId) return m;
+        movedMed = {
+          ...m,
+          zoneId: destination.zoneId,
+          emplacementExact: destination.emplacementExact,
+          furniture3dId: destination.furniture3dId,
+          compartmentType: destination.compartmentType,
+          compartmentIndex: destination.compartmentIndex,
+          sectionEtagere: destination.sectionEtagere,
+          frigo: destination.zoneId === 'frigo',
+        };
+        return movedMed;
+      }),
+    }));
+    if (movedMed) {
+      if (sheetMed?.id === medicationId) setSheetMed(movedMed);
+      if (overrideDesktopMed?.id === medicationId) setOverrideDesktopMed(movedMed);
+    }
   };
 
   const handleDeleteMedication = (medicationId: string) => {
@@ -1024,6 +1067,8 @@ export default function App() {
             onSelectMedication={(med) => setSheetMed(med)}
             onAddMedicationInZone={(zoneId) => handleOpenQuickAdd(zoneId)}
             onPlaceMedicationFrom3D={handlePlaceMedicationFrom3D}
+            onQuickBatchAddMedication={handleQuickBatchAddMedication}
+            onMoveMedicationToCompartment={handleMoveMedicationToCompartment}
             onUpdateLayout3D={handleUpdateLayout3D}
             onUpdateUnitSortingRule={handleUpdateUnitSortingRule}
             onEditZone={(zone) => {

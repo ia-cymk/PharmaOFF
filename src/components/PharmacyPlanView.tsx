@@ -17,7 +17,7 @@ import type {
   Fallback3DTarget,
   Pharmacy3DLayoutConfig,
 } from '../data/pharmacy3dLayout';
-import { matchShelfIndex } from '../utils/pharmacyStorage';
+import { matchShelfIndex, type QuickMedicationInput } from '../utils/pharmacyStorage';
 import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
 import { Layout3DStructureModal } from './Layout3DStructureModal';
 
@@ -51,6 +51,11 @@ interface PharmacyPlanViewProps {
   onSelectMedication: (medication: Medication) => void;
   onAddMedicationInZone: (zoneId: string) => void;
   onPlaceMedicationFrom3D: (prefill: PlaceMedication3DPrefill) => void;
+  onQuickBatchAddMedication?: (input: QuickMedicationInput) => void;
+  onMoveMedicationToCompartment?: (
+    medicationId: string,
+    destination: PlaceMedication3DPrefill
+  ) => void;
   onUpdateLayout3D: (nextLayout: Pharmacy3DLayoutConfig) => void;
   onUpdateUnitSortingRule: (unitId: string, nextRule: string) => void;
   onEditZone: (zone: Zone) => void;
@@ -74,6 +79,8 @@ export function PharmacyPlanView({
   onSelectMedication,
   onAddMedicationInZone,
   onPlaceMedicationFrom3D,
+  onQuickBatchAddMedication,
+  onMoveMedicationToCompartment,
   onUpdateLayout3D,
   onUpdateUnitSortingRule,
   onEditZone,
@@ -237,6 +244,8 @@ export function PharmacyPlanView({
             onClearHighlight={onClearHighlight}
             onSelectMedication={onSelectMedication}
             onPlaceMedicationHere={onPlaceMedicationFrom3D}
+            onQuickBatchAddMedication={onQuickBatchAddMedication}
+            onMoveMedicationToCompartment={onMoveMedicationToCompartment}
             onUpdateUnitSortingRule={onUpdateUnitSortingRule}
             onOpenStructureModal={() => setIsStructureModalOpen(true)}
             isDark={isDark}

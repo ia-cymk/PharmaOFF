@@ -3,6 +3,7 @@ import {
   ZONES,
   type Medication,
   type MomentPrise,
+  type ShelfSection,
   type StatutGrossesse,
   type StatutOrdonnance,
   type TypeMeuble,
@@ -64,6 +65,7 @@ export interface QuickMedicationInput {
   furniture3dId?: string;
   compartmentType?: CompartmentType;
   compartmentIndex?: number;
+  sectionEtagere?: ShelfSection;
   noteRapide?: string;
   momentPrise?: MomentPrise;
   frigo?: boolean;
@@ -320,6 +322,12 @@ function sanitizeMedication(
       Number.isFinite(obj.compartmentIndex) &&
       obj.compartmentIndex >= 1
         ? Math.round(obj.compartmentIndex)
+        : undefined,
+    sectionEtagere:
+      obj.sectionEtagere === 'gauche' ||
+      obj.sectionEtagere === 'milieu' ||
+      obj.sectionEtagere === 'droite'
+        ? obj.sectionEtagere
         : undefined,
     regleParticuliere,
     momentPrise,
@@ -877,6 +885,12 @@ export function createQuickMedication(
     furniture3dId: input.furniture3dId,
     compartmentType: input.compartmentType,
     compartmentIndex: input.compartmentIndex,
+    sectionEtagere:
+      input.sectionEtagere === 'gauche' ||
+      input.sectionEtagere === 'milieu' ||
+      input.sectionEtagere === 'droite'
+        ? input.sectionEtagere
+        : undefined,
     regleParticuliere: note || undefined,
     momentPrise: input.momentPrise ?? 'Indifférent',
     frigo: isFrigo,

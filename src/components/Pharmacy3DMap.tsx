@@ -4,22 +4,28 @@ import {
   useMemo,
   useRef,
   useState,
+  type FormEvent as ReactFormEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
-  ArrowRight,
+  ArrowDownAZ,
+  ArrowRightLeft,
+  ArrowUpZA,
   BookOpen,
   Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Edit3,
   Eye,
   EyeOff,
   Footprints,
   Layers,
+  Lock,
   Maximize2,
   Minimize2,
   Minus,
@@ -37,21 +43,26 @@ import {
   formatCompact3DLocationBadge,
   formatCompartmentName,
   formatFull3DLocation,
+  formatShelfSectionLabel,
   getCameraPresetForUnit,
   getCameraViewForUnit,
   getFocusedUnitIds,
+  getShelfSectionOffsetRatio,
   getUnitZoneColor,
   isGlassDisplayUnit,
   resolveMedication3DLocation,
+  sanitizeShelfSection,
   type AisleId,
   type CameraPresetId,
   type CompartmentType,
   type Fallback3DTarget,
   type Furniture3DUnit,
   type Pharmacy3DLayoutConfig,
+  type ShelfSection,
   type Vector3Tuple,
 } from '../data/pharmacy3dLayout';
 import type { Medication, Zone } from '../data/pharmacyData';
+import type { QuickMedicationInput } from '../utils/pharmacyStorage';
 import {
   buildGuidancePathVisuals,
   buildPharmacy3DScene,
@@ -59,6 +70,7 @@ import {
   makeCompartmentKey,
   type BuiltCompartment,
   type BuiltPharmacyScene,
+  type CompartmentMedDensity,
   type GuidancePathVisuals,
 } from '../utils/pharmacy3dSceneBuilder';
 import { searchMedications } from '../utils/fuzzySearch';
@@ -75,6 +87,7 @@ export interface PlaceMedication3DPrefill {
   furniture3dId: string;
   compartmentType: CompartmentType;
   compartmentIndex: number;
+  sectionEtagere?: ShelfSection;
 }
 
 interface Pharmacy3DMapProps {
@@ -88,6 +101,11 @@ interface Pharmacy3DMapProps {
   onClearHighlight: () => void;
   onSelectMedication: (medication: Medication) => void;
   onPlaceMedicationHere: (prefill: PlaceMedication3DPrefill) => void;
+  onQuickBatchAddMedication?: (input: QuickMedicationInput) => Medication | void;
+  onMoveMedicationToCompartment?: (
+    medicationId: string,
+    destination: PlaceMedication3DPrefill
+  ) => void;
   onUpdateUnitSortingRule: (unitId: string, nextRule: string) => void;
   onOpenStructureModal: () => void;
   isDark: boolean;
@@ -101,12 +119,17 @@ const _pulseEmissive = new THREE.Color('#D97706');
 const _zeroEmissive = new THREE.Color(0x000000);
 const _pointerNdc = new THREE.Vector2();
 const _scratchWorldCenter = new THREE.Vector3();
+const _scratchSectionLocal = new THREE.Vector3();
 const _scratchZoomVec = new THREE.Vector3();
 const _scratchClampDelta = new THREE.Vector3();
 const _scratchRayDir = new THREE.Vector3();
 const _scratchRayHit = new THREE.Vector3();
 const _scratchToWall = new THREE.Vector3();
 const _scratchWallRay = new THREE.Ray();
+const _scratchCamForward = new THREE.Vector3();
+const _scratchClosestPt = new THREE.Vector3();
+const _scratchToClosest = new THREE.Vector3();
+const _scratchHiddenUnitIds = new Set<string>();
 const _pharmacyInteriorCenter = new THREE.Vector3(-1.1, 1.0, -0.3);
 
 const ORBIT_FOV = 42;
@@ -120,12 +143,25 @@ const WALK_GLIDE_MS = 480;
 const JOYSTICK_MAX_RADIUS_PX = 36;
 const JOYSTICK_DEADZONE = 0.08;
 
-const CAMERA_MIN_DISTANCE = 0.55;
+const CAMERA_MIN_DISTANCE = 0.45;
 const CAMERA_MAX_DISTANCE = 24.0;
+const CAMERA_NEAR_PLANE = 0.04;
+const CAMERA_OCCLUSION_FRONT_DIST = 0.8;
 const CAMERA_GLIDE_MS = 450;
 const CAMERA_ZOOM_STEP_MS = 230;
 const HOLD_ZOOM_DELAY_MS = 140;
-const TAP_MAX_MOVE_PX = 6;
+const TAP_MAX_MOVE_PX = 8;
+const TAP_MAX_DURATION_MS = 280;
+
+function triggerHapticFeedback(): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(12);
+    }
+  } catch {
+    // Ignore on browsers without vibration support (iOS Safari / desktop)
+  }
+}
 
 const TARGET_BOUNDS = {
   minX: -6.8,
@@ -489,10 +525,20 @@ function computeCompartmentFocusView(
   unit: Furniture3DUnit,
   comp: BuiltCompartment,
   unitGroup: THREE.Group,
-  distanceScale = 1.0
+  distanceScale = 1.0,
+  section?: ShelfSection
 ): { position: Vector3Tuple; target: Vector3Tuple } {
   unitGroup.updateMatrixWorld(true);
-  _scratchWorldCenter.copy(comp.localCenter).applyMatrix4(unitGroup.matrixWorld);
+  const sectionOffsetX =
+    comp.compartmentType === 'shelf' && section
+      ? comp.slotWidth * getShelfSectionOffsetRatio(section)
+      : 0;
+  _scratchSectionLocal.set(
+    comp.localCenter.x + sectionOffsetX,
+    comp.localCenter.y,
+    comp.localCenter.z
+  );
+  _scratchWorldCenter.copy(_scratchSectionLocal).applyMatrix4(unitGroup.matrixWorld);
 
   const tx = _scratchWorldCenter.x;
   const ty = _scratchWorldCenter.y;
@@ -501,20 +547,19 @@ function computeCompartmentFocusView(
   // Exact outward front normal of the shelf face
   const nx = Math.sin(unit.rotationY);
   const nz = Math.cos(unit.rotationY);
-  const baseDist = Math.max(0.9, comp.focusDistance * distanceScale);
+  const baseDist = Math.max(0.72, comp.focusDistance * distanceScale);
 
   const target = clampTargetTuple({ x: tx, y: ty, z: tz });
 
   if (unit.type === 'aisle_cabinet') {
-    // True face-on framing along outward normal (+X for left/right-outer faces, -X for right-inner faces)
     const isOpenRightFace = unit.aisle === 'allee-3';
     const faceDist = isOpenRightFace
-      ? THREE.MathUtils.clamp(baseDist * 0.92, 1.45, 2.55)
-      : THREE.MathUtils.clamp(baseDist * 0.78, 1.38, 2.25);
+      ? THREE.MathUtils.clamp(baseDist * 0.88, 1.05, 2.55)
+      : THREE.MathUtils.clamp(baseDist * 0.76, 1.0, 2.25);
     return {
       position: {
         x: THREE.MathUtils.clamp(tx + nx * faceDist, -6.4, 4.45),
-        y: Math.max(0.48, ty + 0.06),
+        y: Math.max(0.45, ty + 0.05),
         z: tz + nz * faceDist,
       },
       target,
@@ -522,12 +567,11 @@ function computeCompartmentFocusView(
   }
 
   if (unit.type === 'tableaux_cabinet' || unit.type === 'fridge') {
-    // Narrow corridor behind Placard 1-Gauche: exact face-on along +X normal
-    const corridorDist = THREE.MathUtils.clamp(baseDist * 0.88, 1.45, 2.45);
+    const corridorDist = THREE.MathUtils.clamp(baseDist * 0.84, 1.05, 2.45);
     return {
       position: {
         x: tx + nx * corridorDist,
-        y: Math.max(0.55, ty + 0.08),
+        y: Math.max(0.5, ty + 0.06),
         z: tz + nz * corridorDist,
       },
       target,
@@ -535,11 +579,11 @@ function computeCompartmentFocusView(
   }
 
   if (unit.type === 'parapharmacy') {
-    const faceDist = THREE.MathUtils.clamp(baseDist * 0.96, 1.65, 2.85);
+    const faceDist = THREE.MathUtils.clamp(baseDist * 0.9, 1.15, 2.85);
     return {
       position: {
         x: tx + nx * faceDist,
-        y: Math.max(0.55, ty + 0.08),
+        y: Math.max(0.5, ty + 0.06),
         z: tz + nz * faceDist,
       },
       target,
@@ -547,11 +591,11 @@ function computeCompartmentFocusView(
   }
 
   if (unit.type === 'counter') {
-    const faceDist = THREE.MathUtils.clamp(baseDist, 1.25, 2.2);
+    const faceDist = THREE.MathUtils.clamp(baseDist * 0.92, 0.95, 2.2);
     return {
       position: {
         x: tx + nx * faceDist,
-        y: Math.max(0.58, ty + 0.14),
+        y: Math.max(0.55, ty + 0.12),
         z: tz + nz * faceDist,
       },
       target,
@@ -559,11 +603,11 @@ function computeCompartmentFocusView(
   }
 
   // Back-counter glass blocks (Arrière-Gauche / Arrière-Droite)
-  const faceDist = THREE.MathUtils.clamp(baseDist * 0.94, 1.6, 2.75);
+  const faceDist = THREE.MathUtils.clamp(baseDist * 0.9, 1.1, 2.75);
   return {
     position: {
       x: tx + nx * faceDist,
-      y: Math.max(0.56, ty + 0.08),
+      y: Math.max(0.52, ty + 0.06),
       z: tz + nz * faceDist,
     },
     target,
@@ -571,17 +615,17 @@ function computeCompartmentFocusView(
 }
 
 /**
- * Progressive zoom factor that slows down smoothly as the camera gets close
- * to a shelf for surgical precision.
+ * Progressive zoom factor that scales dynamically with distance:
+ * very fine micro-steps close to a shelf, brisk steps in global overview.
  */
 function computeProgressiveStepFactor(currentDist: number, direction: -1 | 1): number {
   const proximityT = THREE.MathUtils.clamp(
-    (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
-    0.22,
+    (currentDist - CAMERA_MIN_DISTANCE) / 5.5,
+    0.0,
     1.0
   );
-  // Far away: ~26% zoom step; very close: ~10% precision micro-step
-  const inStep = THREE.MathUtils.lerp(0.9, 0.74, proximityT);
+  // Close to shelf (~0.45-1.2m): ~8% micro-step; Global view: ~28% brisk step
+  const inStep = THREE.MathUtils.lerp(0.92, 0.72, proximityT);
   return direction < 0 ? inStep : 1 / inStep;
 }
 
@@ -611,6 +655,8 @@ export function Pharmacy3DMap({
   onClearHighlight,
   onSelectMedication,
   onPlaceMedicationHere,
+  onQuickBatchAddMedication,
+  onMoveMedicationToCompartment,
   onUpdateUnitSortingRule,
   onOpenStructureModal,
   isDark,
@@ -619,11 +665,13 @@ export function Pharmacy3DMap({
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const search3dInputRef = useRef<HTMLInputElement | null>(null);
   const search3dContainerRef = useRef<HTMLDivElement | null>(null);
+  const batchNameInputRef = useRef<HTMLInputElement | null>(null);
   const joystickPadRef = useRef<HTMLDivElement | null>(null);
   const joystickKnobRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerIdRef = useRef<number | null>(null);
   const nativeFullscreenRef = useRef<boolean>(false);
   const savedOrbitViewRef = useRef<{ position: Vector3Tuple; target: Vector3Tuple } | null>(null);
+  const focusZoomLevelRef = useRef<{ compKey: string; level: 'unit' | 'shelf' } | null>(null);
 
   const [webglError, setWebglError] = useState<string | null>(null);
   const [search3dQuery, setSearch3dQuery] = useState('');
@@ -637,6 +685,26 @@ export function Pharmacy3DMap({
   const [isolationEnabled, setIsolationEnabled] = useState<boolean>(true);
   const [selectedCompartment, setSelectedCompartment] =
     useState<SelectedCompartmentState | null>(null);
+
+  // Scalable Bottom Sheet state (Aperçu compact vs Déplier en grand + filtre/tri + ajout en série + déplacer ici)
+  const [sheetExpanded, setSheetExpanded] = useState(false);
+  const [sheetMode, setSheetMode] = useState<'list' | 'batch-add' | 'move-here'>('list');
+  const [sheetSearchQuery, setSheetSearchQuery] = useState('');
+  const [sheetSortOrder, setSheetSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [sheetSectionFilter, setSheetSectionFilter] = useState<'all' | ShelfSection>('all');
+
+  // Batch Add form state
+  const [batchNom, setBatchNom] = useState('');
+  const [batchDosage, setBatchDosage] = useState('');
+  const [batchDci, setBatchDci] = useState('');
+  const [batchSection, setBatchSection] = useState<ShelfSection>('milieu');
+  const [batchAddedCount, setBatchAddedCount] = useState(0);
+  const [batchLastAdded, setBatchLastAdded] = useState<string | null>(null);
+
+  // Move-here picker state
+  const [moveSearchQuery, setMoveSearchQuery] = useState('');
+  const [moveSection, setMoveSection] = useState<ShelfSection>('milieu');
+  const [lastMovedLabel, setLastMovedLabel] = useState<string | null>(null);
 
   // Inline sorting rule editor inside Bottom Sheet
   const [isEditingRule, setIsEditingRule] = useState(false);
@@ -674,11 +742,17 @@ export function Pharmacy3DMap({
     return () => document.removeEventListener('pointerdown', handleOutsidePointer);
   }, []);
 
-  // Map every medication to its resolved 3D compartment key & unitId
-  const { medsByCompartment, medsByUnit, medCountsByCompartment } = useMemo(() => {
+  // Map every medication to its resolved 3D compartment key, unitId, and section density (Gauche/Milieu/Droite)
+  const {
+    medsByCompartment,
+    medsByUnit,
+    medCountsByCompartment,
+    medsDensityByCompartment,
+  } = useMemo(() => {
     const byComp: Record<string, Medication[]> = {};
     const byUnit: Record<string, Medication[]> = {};
     const counts: Record<string, number> = {};
+    const density: Record<string, CompartmentMedDensity> = {};
 
     for (const med of medications) {
       const resolved = resolveMedication3DLocation(med, layout);
@@ -691,6 +765,13 @@ export function Pharmacy3DMap({
       if (!byComp[key]) byComp[key] = [];
       byComp[key].push(med);
       counts[key] = (counts[key] ?? 0) + 1;
+
+      if (!density[key]) {
+        density[key] = { total: 0, gauche: 0, milieu: 0, droite: 0 };
+      }
+      density[key].total += 1;
+      const sec = sanitizeShelfSection(resolved.sectionEtagere) ?? 'milieu';
+      density[key][sec] += 1;
 
       if (!byUnit[resolved.unitId]) byUnit[resolved.unitId] = [];
       byUnit[resolved.unitId].push(med);
@@ -707,8 +788,12 @@ export function Pharmacy3DMap({
       medsByCompartment: byComp,
       medsByUnit: byUnit,
       medCountsByCompartment: counts,
+      medsDensityByCompartment: density,
     };
   }, [medications, layout]);
+
+  const medsDensityRef = useRef(medsDensityByCompartment);
+  medsDensityRef.current = medsDensityByCompartment;
 
   // Resolved pulsing target when arriving via "Voir en 3D" or quick 3D search
   const resolvedHighlight = useMemo(() => {
@@ -727,24 +812,32 @@ export function Pharmacy3DMap({
         resolvedHighlight.compartmentType,
         resolvedHighlight.compartmentIndex
       );
+      const section =
+        resolvedHighlight.compartmentType === 'shelf'
+          ? resolvedHighlight.sectionEtagere
+          : undefined;
+      const compLabel = formatCompartmentName(
+        unit,
+        resolvedHighlight.compartmentType,
+        resolvedHighlight.compartmentIndex
+      );
       return {
         kind: 'medication' as const,
-        key: `med:${activeHighlightedMedication.id}:${resolvedHighlight.unitId}:${resolvedHighlight.compartmentType}:${resolvedHighlight.compartmentIndex}`,
+        key: `med:${activeHighlightedMedication.id}:${resolvedHighlight.unitId}:${resolvedHighlight.compartmentType}:${resolvedHighlight.compartmentIndex}:${section ?? 'milieu'}`,
         medication: activeHighlightedMedication,
         unit,
         unitId: resolvedHighlight.unitId,
         compartmentType: resolvedHighlight.compartmentType,
         compartmentIndex: resolvedHighlight.compartmentIndex,
+        sectionEtagere: section,
         displayName:
           activeHighlightedMedication.dosage &&
           activeHighlightedMedication.dosage !== 'Standard'
             ? `${activeHighlightedMedication.nomCommercial} ${activeHighlightedMedication.dosage}`
             : activeHighlightedMedication.nomCommercial,
-        spriteSubtitle: formatCompartmentName(
-          unit,
-          resolvedHighlight.compartmentType,
-          resolvedHighlight.compartmentIndex
-        ),
+        spriteSubtitle: section
+          ? `${compLabel} · ${formatShelfSectionLabel(section)}`
+          : compLabel,
         accentColor: zone?.couleur ?? getUnitZoneColor(unit, zonesById),
         route,
       };
@@ -767,6 +860,7 @@ export function Pharmacy3DMap({
         unitId: fallbackTarget.unitId,
         compartmentType: fallbackTarget.compartmentType,
         compartmentIndex: fallbackTarget.compartmentIndex,
+        sectionEtagere: undefined as ShelfSection | undefined,
         displayName: fallbackTarget.query,
         spriteSubtitle: fallbackTarget.reason,
         accentColor: zone?.couleur ?? getUnitZoneColor(unit, zonesById),
@@ -1054,7 +1148,8 @@ export function Pharmacy3DMap({
       compartmentType: CompartmentType,
       compartmentIndex: number,
       distanceScale = 1.0,
-      durationMs = CAMERA_GLIDE_MS
+      durationMs = CAMERA_GLIDE_MS,
+      section?: ShelfSection
     ) => {
       const unit = layoutRef.current.units.find((u) => u.id === unitId);
       if (!unit) return;
@@ -1081,7 +1176,8 @@ export function Pharmacy3DMap({
           unit,
           builtComp,
           builtUnit.group,
-          distanceScale
+          distanceScale,
+          section
         );
         animateCameraTo(closeView.position, closeView.target, durationMs);
       } else {
@@ -1103,6 +1199,7 @@ export function Pharmacy3DMap({
       return;
     }
     lastFocusedGuidanceKeyRef.current = activeGuidance.key;
+    triggerHapticFeedback();
 
     setSelectedCompartment({
       unitId: activeGuidance.unitId,
@@ -1115,13 +1212,22 @@ export function Pharmacy3DMap({
       setIsolationEnabled(true);
     }
     setIsEditingRule(false);
+    focusZoomLevelRef.current = {
+      compKey: makeCompartmentKey(
+        activeGuidance.unitId,
+        activeGuidance.compartmentType,
+        activeGuidance.compartmentIndex
+      ),
+      level: 'shelf',
+    };
 
     focusCompartment(
       activeGuidance.unitId,
       activeGuidance.compartmentType,
       activeGuidance.compartmentIndex,
-      1.18,
-      CAMERA_GLIDE_MS
+      0.95,
+      CAMERA_GLIDE_MS,
+      activeGuidance.sectionEtagere
     );
   }, [activeGuidance, focusCompartment]);
 
@@ -1130,6 +1236,7 @@ export function Pharmacy3DMap({
       setSearch3dQuery(medication.nomCommercial);
       setIsSearchDropdownOpen(false);
       search3dInputRef.current?.blur();
+      triggerHapticFeedback();
       // Force re-focus even if selecting the same medication again
       lastFocusedGuidanceKeyRef.current = null;
       if (onHighlightMedication) {
@@ -1557,7 +1664,8 @@ export function Pharmacy3DMap({
     };
   }, [stopHoldZoom]);
 
-  // Focus button on the right-side floating touch bar
+  // Focus button on the right-side floating touch bar:
+  // Smartly toggles between Vue Meuble (all levels visible) and Gros plan Étagère (full-frame shelf)
   const handleFocusSelected = useCallback(() => {
     const targetComp =
       selectedCompartment ??
@@ -1571,20 +1679,56 @@ export function Pharmacy3DMap({
 
     if (targetComp) {
       const unit = unitsById[targetComp.unitId];
-      if (unit) {
-        if (navigationModeRef.current !== 'walk') {
-          setIsolationEnabled(true);
-          setIsolatedAisle(unit.aisle);
-        }
-        setActivePreset(getCameraPresetForUnit(unit));
-      }
-      focusCompartment(
+      const compKey = makeCompartmentKey(
         targetComp.unitId,
         targetComp.compartmentType,
-        targetComp.compartmentIndex,
-        1.0,
-        CAMERA_GLIDE_MS
+        targetComp.compartmentIndex
       );
+
+      if (navigationModeRef.current === 'walk') {
+        if (unit) {
+          setActivePreset(getCameraPresetForUnit(unit));
+        }
+        focusCompartment(
+          targetComp.unitId,
+          targetComp.compartmentType,
+          targetComp.compartmentIndex,
+          1.0,
+          CAMERA_GLIDE_MS
+        );
+        return;
+      }
+
+      if (unit) {
+        setIsolationEnabled(true);
+        setIsolatedAisle(unit.aisle);
+        setActivePreset(getCameraPresetForUnit(unit));
+      }
+
+      const prevZoom = focusZoomLevelRef.current;
+      const nextLevel: 'unit' | 'shelf' =
+        prevZoom && prevZoom.compKey === compKey && prevZoom.level === 'shelf'
+          ? 'unit'
+          : 'shelf';
+      focusZoomLevelRef.current = { compKey, level: nextLevel };
+      triggerHapticFeedback();
+
+      if (nextLevel === 'unit' && unit) {
+        const unitView = getCameraViewForUnit(unit);
+        animateCameraTo(unitView.position, unitView.target, CAMERA_GLIDE_MS);
+      } else {
+        focusCompartment(
+          targetComp.unitId,
+          targetComp.compartmentType,
+          targetComp.compartmentIndex,
+          0.82,
+          CAMERA_GLIDE_MS,
+          activeGuidance?.unitId === targetComp.unitId &&
+            activeGuidance.compartmentIndex === targetComp.compartmentIndex
+            ? activeGuidance.sectionEtagere
+            : undefined
+        );
+      }
       return;
     }
 
@@ -1603,6 +1747,7 @@ export function Pharmacy3DMap({
     activeGuidance,
     unitsById,
     focusCompartment,
+    animateCameraTo,
     activePreset,
     handleSelectCameraPreset,
   ]);
@@ -1650,7 +1795,8 @@ export function Pharmacy3DMap({
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.touchAction = 'none';
-    renderer.domElement.style.overscrollBehavior = 'contain';
+    renderer.domElement.style.overscrollBehavior = 'none';
+    renderer.domElement.style.userSelect = 'none';
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
@@ -1667,9 +1813,14 @@ export function Pharmacy3DMap({
     roomEnv.dispose();
     pmremGenerator.dispose();
 
-    // Camera positioned at Vue globale initially (near = 0.05 prevents close-up geometry clipping)
+    // Camera positioned at Vue globale initially (near = 0.04 prevents close-up geometry clipping)
     const globalPreset = CAMERA_PRESETS[0];
-    const camera = new THREE.PerspectiveCamera(ORBIT_FOV, initWidth / initHeight, 0.05, 90);
+    const camera = new THREE.PerspectiveCamera(
+      ORBIT_FOV,
+      initWidth / initHeight,
+      CAMERA_NEAR_PLANE,
+      90
+    );
     camera.position.set(
       globalPreset.position.x,
       globalPreset.position.y,
@@ -1737,6 +1888,14 @@ export function Pharmacy3DMap({
     clampControlsTarget(controls, camera);
     controls.update();
 
+    const syncAdaptiveZoomSpeed = () => {
+      const dist = camera.position.distanceTo(controls.target);
+      const distT = THREE.MathUtils.clamp((dist - CAMERA_MIN_DISTANCE) / 6.5, 0, 1);
+      // Ultra-fine surgical zoom close to a shelf (0.36), fast & responsive in global view (1.45)
+      controls.zoomSpeed = THREE.MathUtils.lerp(0.36, 1.45, distT);
+    };
+    syncAdaptiveZoomSpeed();
+
     let disposed = false;
     let frameId = 0;
     let renderBusy = false;
@@ -1768,6 +1927,75 @@ export function Pharmacy3DMap({
       frameId = window.setTimeout(poll, 5);
     };
 
+    const applyUnitOpacityFactor = (
+      builtUnit: BuiltPharmacyScene['unitsById'] extends Map<string, infer U> ? U : never,
+      opacityFactor: number,
+      darkTheme: boolean,
+      selectedKey: string | null,
+      pulsingKey: string | null
+    ) => {
+      const isFaded = opacityFactor < 0.99;
+
+      for (const mat of builtUnit.structuralMaterials) {
+        const m = mat as THREE.MeshStandardMaterial;
+        if (m.userData.origTransparent === undefined) {
+          m.userData.origTransparent = m.transparent;
+          m.userData.origOpacity = m.opacity;
+          m.userData.origDepthWrite = m.depthWrite;
+        }
+        const origOpacity =
+          typeof m.userData.origOpacity === 'number' ? m.userData.origOpacity : 1.0;
+        const nextTransparent = isFaded ? true : Boolean(m.userData.origTransparent);
+        const changed = m.transparent !== nextTransparent;
+        m.transparent = nextTransparent;
+        m.opacity = isFaded ? Math.min(origOpacity, origOpacity * opacityFactor) : origOpacity;
+        m.depthWrite = isFaded ? false : Boolean(m.userData.origDepthWrite);
+        if (changed) {
+          m.needsUpdate = true;
+        }
+      }
+
+      for (const edgeMat of builtUnit.edgeMaterials) {
+        if (edgeMat.userData.origOpacity === undefined) {
+          edgeMat.userData.origOpacity = edgeMat.opacity;
+        }
+        const origEdgeOpacity =
+          typeof edgeMat.userData.origOpacity === 'number'
+            ? edgeMat.userData.origOpacity
+            : 0.65;
+        edgeMat.opacity = isFaded
+          ? origEdgeOpacity * (0.28 + 0.72 * opacityFactor)
+          : origEdgeOpacity;
+      }
+
+      if (builtUnit.contactShadowMaterial) {
+        const baseShadowOpacity = darkTheme ? 0.62 : 0.44;
+        builtUnit.contactShadowMaterial.opacity = isFaded
+          ? baseShadowOpacity * Math.max(0.08, opacityFactor)
+          : baseShadowOpacity;
+      }
+
+      for (const comp of builtUnit.compartments) {
+        const isPulsing = comp.key === pulsingKey;
+        const isSelected = comp.key === selectedKey;
+        if (isPulsing || isSelected) continue;
+        const mat = comp.visualMaterial;
+        const prevTransparent = mat.transparent;
+        if (isFaded) {
+          mat.transparent = true;
+          mat.opacity = Math.min(comp.baseOpacity, comp.baseOpacity * opacityFactor);
+          mat.depthWrite = false;
+        } else {
+          mat.transparent = comp.baseTransparent;
+          mat.opacity = comp.baseOpacity;
+          mat.depthWrite = comp.baseDepthWrite;
+        }
+        if (mat.transparent !== prevTransparent) {
+          mat.needsUpdate = true;
+        }
+      }
+    };
+
     const syncVisualStates = (elapsedSec = 0) => {
       const engine = engineRef.current;
       if (!engine?.built) return;
@@ -1780,44 +2008,16 @@ export function Pharmacy3DMap({
       const pulseWave = 0.5 + 0.5 * Math.sin(elapsedSec * 5.2);
 
       for (const builtUnit of builtUnits.values()) {
-        const isFaded = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
+        const isIsolatedOut = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
+        const unitOpacity = builtUnit.isCameraOccluded
+          ? Math.min(builtUnit.currentOpacity, 0.1)
+          : isIsolatedOut
+          ? Math.min(builtUnit.currentOpacity, 0.12)
+          : builtUnit.currentOpacity;
 
-        // Ghost glass (opacity 0.12, depthWrite false) for non-targeted units
-        for (const mat of builtUnit.structuralMaterials) {
-          const m = mat as THREE.MeshStandardMaterial;
-          if (m.userData.origTransparent === undefined) {
-            m.userData.origTransparent = m.transparent;
-            m.userData.origOpacity = m.opacity;
-            m.userData.origDepthWrite = m.depthWrite;
-          }
-          const origOpacity =
-            typeof m.userData.origOpacity === 'number' ? m.userData.origOpacity : 1.0;
-          const nextTransparent = isFaded ? true : Boolean(m.userData.origTransparent);
-          const changed = m.transparent !== nextTransparent;
-          m.transparent = nextTransparent;
-          m.opacity = isFaded ? Math.min(0.12, origOpacity * 0.45) : origOpacity;
-          m.depthWrite = isFaded ? false : Boolean(m.userData.origDepthWrite);
-          if (changed) {
-            m.needsUpdate = true;
-          }
-        }
+        applyUnitOpacityFactor(builtUnit, unitOpacity, darkTheme, selectedKey, pulsingKey);
 
-        // Preserve crisp architectural wireframe edges on ghosted furniture for spatial landmarks
-        for (const edgeMat of builtUnit.edgeMaterials) {
-          if (edgeMat.userData.origOpacity === undefined) {
-            edgeMat.userData.origOpacity = edgeMat.opacity;
-          }
-          const origEdgeOpacity =
-            typeof edgeMat.userData.origOpacity === 'number'
-              ? edgeMat.userData.origOpacity
-              : 0.65;
-          edgeMat.opacity = isFaded ? (darkTheme ? 0.25 : 0.22) : origEdgeOpacity;
-        }
-
-        if (builtUnit.contactShadowMaterial) {
-          const baseShadowOpacity = darkTheme ? 0.62 : 0.44;
-          builtUnit.contactShadowMaterial.opacity = isFaded ? 0.04 : baseShadowOpacity;
-        }
+        const isFaded = unitOpacity < 0.99;
 
         for (const comp of builtUnit.compartments) {
           const isPulsing = comp.key === pulsingKey;
@@ -1828,7 +2028,7 @@ export function Pharmacy3DMap({
 
           if (isFaded && !isSelected && !isPulsing) {
             mat.transparent = true;
-            mat.opacity = Math.min(0.12, comp.baseOpacity);
+            mat.opacity = Math.min(comp.baseOpacity, comp.baseOpacity * unitOpacity);
             mat.depthWrite = false;
             mat.color.copy(comp.baseColor);
             mat.emissive.copy(_zeroEmissive);
@@ -1885,7 +2085,8 @@ export function Pharmacy3DMap({
     /**
      * Per-frame zero-GC update for:
      * 1. Dynamic "dollhouse" exterior & partition wall auto-transparency (~0.08)
-     * 2. Zoom-in reveal of discreet numeric level badges (1, 2, 3...) on furniture stiles
+     * 2. Smart camera-behind furniture occlusion (opacity 0.1, depthWrite false in narrow aisles)
+     * 3. Zoom-in reveal of discreet numeric level badges (1, 2, 3...) on furniture stiles
      */
     const updateDynamicSceneElements = (dt: number): boolean => {
       const engine = engineRef.current;
@@ -1896,7 +2097,7 @@ export function Pharmacy3DMap({
 
       const isWalkMode = engine.navigationMode === 'walk';
 
-      // Precompute camera -> target and camera -> interior-center rays once (Orbit mode only)
+      // Precompute camera -> target ray & camera forward direction once (Orbit mode only)
       let distToTarget = 0;
       let hasTargetRay = false;
       if (!isWalkMode) {
@@ -1907,6 +2108,7 @@ export function Pharmacy3DMap({
           _scratchWallRay.origin.copy(camera.position);
           _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
         }
+        camera.getWorldDirection(_scratchCamForward);
       }
 
       const wallLerp = isSoftwareGl ? 1 : Math.min(1, dt * 11);
@@ -1940,7 +2142,21 @@ export function Pharmacy3DMap({
             }
           }
 
-          // Rule D: Exterior wall sits between camera and pharmacy interior center
+          // Rule D: Wall within 0.8 units in front of camera
+          if (!obstructed) {
+            wall.worldBox.clampPoint(camera.position, _scratchClosestPt);
+            _scratchToClosest.copy(_scratchClosestPt).sub(camera.position);
+            const closestDist = _scratchToClosest.length();
+            if (
+              closestDist < CAMERA_OCCLUSION_FRONT_DIST &&
+              (closestDist < 0.12 ||
+                _scratchToClosest.dot(_scratchCamForward) / closestDist > -0.15)
+            ) {
+              obstructed = true;
+            }
+          }
+
+          // Rule E: Exterior wall sits between camera and pharmacy interior center
           if (!obstructed && !wall.isPartition) {
             _scratchRayDir.copy(_pharmacyInteriorCenter).sub(camera.position);
             const distToCenter = _scratchRayDir.length();
@@ -1954,7 +2170,7 @@ export function Pharmacy3DMap({
                   obstructed = true;
                 }
               }
-              // Restore target ray for subsequent walls
+              // Restore target ray for subsequent walls/units
               if (hasTargetRay) {
                 _scratchRayDir.copy(controls.target).sub(camera.position);
                 _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
@@ -1996,16 +2212,79 @@ export function Pharmacy3DMap({
         }
       }
 
-      // Discreet numeric level markers (1, 2, 3...) appear smoothly when zooming in on a unit
+      // Smart camera-behind furniture occlusion & discreet zoom-reveal level markers
       const focusedSet = engine.focusedUnitIds;
       const selectedUnitId = engine.selectedKey ? engine.selectedKey.split(':')[0] : null;
       const pulsingUnitId = engine.pulsingKey ? engine.pulsingKey.split(':')[0] : null;
+      const targetedUnitId = pulsingUnitId ?? selectedUnitId;
+
+      _scratchHiddenUnitIds.clear();
 
       for (const builtUnit of builtUnits.values()) {
+        let cameraOccluded = false;
+
+        if (!isWalkMode && builtUnit.unitId !== targetedUnitId) {
+          // Rule 1: Cabinet sits directly between camera and controls.target (e.g. opposing placard in Allée 1/2)
+          if (hasTargetRay) {
+            const hit = _scratchWallRay.intersectBox(builtUnit.worldBox, _scratchRayHit);
+            if (hit) {
+              const hitDist = hit.distanceTo(camera.position);
+              if (hitDist > 0.02 && hitDist < distToTarget - 0.16) {
+                cameraOccluded = true;
+              }
+            }
+          }
+
+          // Rule 2: Cabinet sits within < 0.8 units in front of the camera lens
+          if (!cameraOccluded) {
+            builtUnit.worldBox.clampPoint(camera.position, _scratchClosestPt);
+            _scratchToClosest.copy(_scratchClosestPt).sub(camera.position);
+            const closestDist = _scratchToClosest.length();
+            if (
+              closestDist < CAMERA_OCCLUSION_FRONT_DIST &&
+              (closestDist < 0.14 ||
+                _scratchToClosest.dot(_scratchCamForward) / closestDist > -0.15)
+            ) {
+              cameraOccluded = true;
+            }
+          }
+        }
+
+        builtUnit.isCameraOccluded = cameraOccluded;
+        const isIsolatedOut =
+          !isWalkMode && focusedSet !== null && !focusedSet.has(builtUnit.unitId);
+
+        builtUnit.targetOpacity = isWalkMode
+          ? 1.0
+          : cameraOccluded
+          ? 0.1
+          : isIsolatedOut
+          ? 0.12
+          : 1.0;
+
+        const uDiff = builtUnit.targetOpacity - builtUnit.currentOpacity;
+        if (Math.abs(uDiff) > 0.004) {
+          builtUnit.currentOpacity += uDiff * wallLerp;
+          stillAnimating = true;
+        } else {
+          builtUnit.currentOpacity = builtUnit.targetOpacity;
+        }
+
+        applyUnitOpacityFactor(
+          builtUnit,
+          builtUnit.currentOpacity,
+          engine.isDark,
+          engine.selectedKey,
+          engine.pulsingKey
+        );
+
+        if (builtUnit.currentOpacity <= 0.28) {
+          _scratchHiddenUnitIds.add(builtUnit.unitId);
+        }
+
         if (!builtUnit.levelBadgeGroup || builtUnit.levelBadgeMaterials.length === 0) continue;
 
-        const isUnitFaded = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
-        if (isUnitFaded) {
+        if (builtUnit.currentOpacity < 0.5) {
           builtUnit.levelBadgeGroup.visible = false;
           continue;
         }
@@ -2025,6 +2304,11 @@ export function Pharmacy3DMap({
           }
         }
       }
+
+      // Sync InstancedMesh carton visibility cleanly (hides boxes on heavily ghosted/occluded units)
+      engine.built.syncInstancedBoxVisibility(
+        _scratchHiddenUnitIds.size > 0 ? _scratchHiddenUnitIds : null
+      );
 
       return stillAnimating;
     };
@@ -2143,11 +2427,11 @@ export function Pharmacy3DMap({
             const currentDist = _scratchZoomVec.length();
             if (currentDist > 0.001) {
               const proximityT = THREE.MathUtils.clamp(
-                (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
-                0.2,
+                (currentDist - CAMERA_MIN_DISTANCE) / 5.5,
+                0.0,
                 1.0
               );
-              const zoomRate = THREE.MathUtils.lerp(0.55, 1.55, proximityT);
+              const zoomRate = THREE.MathUtils.lerp(0.42, 1.68, proximityT);
               const nextDist = THREE.MathUtils.clamp(
                 currentDist * Math.exp(engine.continuousZoomDir * zoomRate * dt),
                 CAMERA_MIN_DISTANCE,
@@ -2163,6 +2447,7 @@ export function Pharmacy3DMap({
             needsMoreFrames = true;
           }
 
+          syncAdaptiveZoomSpeed();
           const dampingChanged = controls.update();
           clampControlsTarget(controls, camera);
           if (dampingChanged && !isSoftwareGl) {
@@ -2269,6 +2554,7 @@ export function Pharmacy3DMap({
 
     const onControlChange = () => {
       if (engineRef.current?.navigationMode === 'walk') return;
+      syncAdaptiveZoomSpeed();
       clampControlsTarget(controls, camera);
       requestRender();
     };
@@ -2279,6 +2565,7 @@ export function Pharmacy3DMap({
       }
     };
     const onWheelCancel = () => {
+      syncAdaptiveZoomSpeed();
       if (engineRef.current) {
         engineRef.current.transition = null;
         engineRef.current.continuousZoomDir = 0;
@@ -2289,13 +2576,14 @@ export function Pharmacy3DMap({
     renderer.domElement.addEventListener('wheel', onWheelCancel, { passive: true });
 
     // Strict mobile anti-misclick raycasting + Walk mode 1-finger / mouse look-drag:
-    // Shelf selection triggers ONLY on pointerup when a SINGLE pointer moved < 6px
+    // Shelf selection triggers ONLY on pointerup when a SINGLE pointer moved < 8px AND lasted < 280ms
     const raycaster = new THREE.Raycaster();
     const activePointers = new Set<number>();
     let downPointerId: number | null = null;
     let multiTouchOccurred = false;
     let downX = 0;
     let downY = 0;
+    let downTime = 0;
     let walkLookPointerId: number | null = null;
     let walkLookLastX = 0;
     let walkLookLastY = 0;
@@ -2338,6 +2626,7 @@ export function Pharmacy3DMap({
         downPointerId = e.pointerId;
         downX = e.clientX;
         downY = e.clientY;
+        downTime = performance.now();
         return;
       }
 
@@ -2359,6 +2648,7 @@ export function Pharmacy3DMap({
       downPointerId = e.pointerId;
       downX = e.clientX;
       downY = e.clientY;
+      downTime = performance.now();
     };
 
     const onPointerCancel = (e: PointerEvent) => {
@@ -2388,8 +2678,10 @@ export function Pharmacy3DMap({
 
       if (!wasTrackedSingle) return;
 
+      const elapsedMs = performance.now() - downTime;
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist >= TAP_MAX_MOVE_PX) return; // Moved >= 6px: orbit/look gesture, never select
+      // Require crisp short tap: < 8px movement AND < 280ms duration
+      if (dist >= TAP_MAX_MOVE_PX || elapsedMs >= TAP_MAX_DURATION_MS) return;
 
       const engine = engineRef.current;
       if (!engine?.built) return;
@@ -2404,13 +2696,24 @@ export function Pharmacy3DMap({
       const hits = raycaster.intersectObjects(engine.built.interactables, false);
       if (hits.length === 0) return;
 
-      // Prioritize opaque focused units over 12%-opacity ghosted background units
+      // Prioritize opaque non-occluded units over semi-transparent camera-occluded or ghosted cabinets
       const focusedSet = engine.focusedUnitIds;
       const chosenHit =
         hits.find((h) => {
           const uid = h.object.userData?.unitId as string | undefined;
-          return !focusedSet || (uid && focusedSet.has(uid));
-        }) ?? hits[0];
+          if (!uid) return false;
+          const bUnit = engine.built?.unitsById.get(uid);
+          if (bUnit && (bUnit.isCameraOccluded || bUnit.currentOpacity < 0.45)) {
+            return false;
+          }
+          return !focusedSet || focusedSet.has(uid);
+        }) ??
+        hits.find((h) => {
+          const uid = h.object.userData?.unitId as string | undefined;
+          const bUnit = uid ? engine.built?.unitsById.get(uid) : undefined;
+          return !bUnit || !bUnit.isCameraOccluded;
+        }) ??
+        hits[0];
 
       const { unitId, compartmentType, compartmentIndex } = chosenHit.object.userData as {
         unitId?: string;
@@ -2419,6 +2722,8 @@ export function Pharmacy3DMap({
       };
 
       if (!unitId || !compartmentType || !compartmentIndex) return;
+
+      triggerHapticFeedback();
 
       const compKey = makeCompartmentKey(unitId, compartmentType, compartmentIndex);
       const now = performance.now();
@@ -2475,20 +2780,31 @@ export function Pharmacy3DMap({
         setIsolatedAisle(unit.aisle);
         setActivePreset(getCameraPresetForUnit(unit));
 
+        const prevZoom = focusZoomLevelRef.current;
+        const nextLevel: 'unit' | 'shelf' =
+          prevZoom && prevZoom.compKey === compKey && prevZoom.level === 'shelf'
+            ? 'unit'
+            : 'shelf';
+        focusZoomLevelRef.current = { compKey, level: nextLevel };
+
         const builtComp = engine.built.compartmentsByKey.get(compKey);
         const builtUnit = engine.built.unitsById.get(unitId);
-        if (builtComp && builtUnit) {
-          const closeView = computeCompartmentFocusView(unit, builtComp, builtUnit.group, 1.0);
-          engine.transition = {
-            startPos: camera.position.clone(),
-            endPos: new THREE.Vector3(closeView.position.x, closeView.position.y, closeView.position.z),
-            startTarget: controls.target.clone(),
-            endTarget: new THREE.Vector3(closeView.target.x, closeView.target.y, closeView.target.z),
-            startTime: null,
-            durationMs: CAMERA_GLIDE_MS,
-          };
-          engine.requestRender();
-        }
+        const targetView =
+          nextLevel === 'unit'
+            ? getCameraViewForUnit(unit)
+            : builtComp && builtUnit
+            ? computeCompartmentFocusView(unit, builtComp, builtUnit.group, 0.82)
+            : getCameraViewForUnit(unit);
+
+        engine.transition = {
+          startPos: camera.position.clone(),
+          endPos: new THREE.Vector3(targetView.position.x, targetView.position.y, targetView.position.z),
+          startTarget: controls.target.clone(),
+          endTarget: new THREE.Vector3(targetView.target.x, targetView.target.y, targetView.target.z),
+          startTime: null,
+          durationMs: CAMERA_GLIDE_MS,
+        };
+        engine.requestRender();
       } else if (unit && isolationEnabledRef.current) {
         setIsolatedAisle(unit.aisle);
         setActivePreset(getCameraPresetForUnit(unit));
@@ -2618,7 +2934,8 @@ export function Pharmacy3DMap({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Rebuild architectural scene geometry whenever layout, zones, medication counts, or theme change
+  // Rebuild architectural scene geometry ONLY when layout, zones, or theme change
+  // (Medication box density updates live via InstancedMesh with zero scene rebuild!)
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -2654,7 +2971,7 @@ export function Pharmacy3DMap({
     const built = buildPharmacy3DScene({
       layout,
       zonesById,
-      medCountsByCompartment,
+      medsDensityByCompartment: medsDensityRef.current,
       isDark,
       maxAnisotropy: renderer.capabilities.getMaxAnisotropy(),
       enableShadows: !isSoftwareGl,
@@ -2678,7 +2995,16 @@ export function Pharmacy3DMap({
 
     engine.syncVisualStates(performance.now() / 1000);
     engine.requestRender();
-  }, [layout, zonesById, medCountsByCompartment, isDark]);
+  }, [layout, zonesById, isDark]);
+
+  // Fast live InstancedMesh carton update (<1ms) whenever medications are added, edited, or moved
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine?.built) return;
+    engine.built.updateMedicationBoxes(medsDensityByCompartment);
+    engine.syncVisualStates(performance.now() / 1000);
+    engine.requestRender();
+  }, [medsDensityByCompartment]);
 
   // Sync isolation, selection & pulsing visual states without rebuilding geometry
   useEffect(() => {
@@ -2707,7 +3033,7 @@ export function Pharmacy3DMap({
     engine.requestRender();
   }, [focusedUnitIds, shouldFadeLeftWall, selectedCompartment, activeGuidance]);
 
-  // Build / dispose animated glowing floor guidance path & floating 3D compartment label
+  // Build / dispose animated glowing floor guidance path, section-exact 3D marker & floating label
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -2738,12 +3064,41 @@ export function Pharmacy3DMap({
       z: activeGuidance.unit.position.z,
     };
 
+    let sectionHighlight:
+      | {
+          center: Vector3Tuple;
+          size: Vector3Tuple;
+          rotationY: number;
+        }
+      | undefined;
+
     if (builtComp && builtUnit) {
       builtUnit.group.updateMatrixWorld(true);
-      _scratchWorldCenter.copy(builtComp.localCenter).applyMatrix4(builtUnit.group.matrixWorld);
+      const sectionOffsetX =
+        builtComp.compartmentType === 'shelf'
+          ? builtComp.slotWidth * getShelfSectionOffsetRatio(activeGuidance.sectionEtagere)
+          : 0;
+      _scratchSectionLocal.set(
+        builtComp.localCenter.x + sectionOffsetX,
+        builtComp.localCenter.y,
+        builtComp.localCenter.z
+      );
+      _scratchWorldCenter.copy(_scratchSectionLocal).applyMatrix4(builtUnit.group.matrixWorld);
       targetWorldPos.x = _scratchWorldCenter.x;
       targetWorldPos.y = _scratchWorldCenter.y;
       targetWorldPos.z = _scratchWorldCenter.z;
+
+      if (builtComp.compartmentType === 'shelf') {
+        sectionHighlight = {
+          center: { ...targetWorldPos },
+          size: {
+            x: Math.max(0.28, builtComp.slotWidth / 3 - 0.02),
+            y: Math.max(0.14, builtComp.slotHeight),
+            z: Math.max(0.2, builtComp.slotDepth + 0.04),
+          },
+          rotationY: activeGuidance.unit.rotationY,
+        };
+      }
     }
 
     const fx = Math.sin(activeGuidance.unit.rotationY);
@@ -2764,6 +3119,7 @@ export function Pharmacy3DMap({
       accentColor: activeGuidance.accentColor,
       isDark,
       maxAnisotropy: engine.renderer.capabilities.getMaxAnisotropy(),
+      sectionHighlight,
     });
 
     engine.scene.add(visual.group);
@@ -2790,13 +3146,185 @@ export function Pharmacy3DMap({
       )
     : null;
 
-  const compartmentMeds = selectedCompKey ? medsByCompartment[selectedCompKey] ?? [] : [];
+  const compartmentMeds = useMemo(
+    () => (selectedCompKey ? medsByCompartment[selectedCompKey] ?? [] : []),
+    [selectedCompKey, medsByCompartment]
+  );
+
   const otherUnitMeds = useMemo(() => {
     if (!selectedUnit) return [];
     const allInUnit = medsByUnit[selectedUnit.id] ?? [];
     const inCompIds = new Set(compartmentMeds.map((m) => m.id));
     return allInUnit.filter((m) => !inCompIds.has(m.id));
   }, [selectedUnit, medsByUnit, compartmentMeds]);
+
+  const isShelfSelected = selectedCompartment?.compartmentType === 'shelf';
+
+  // Reset transient filters when switching compartments; close modes when sheet closes
+  useEffect(() => {
+    setSheetSearchQuery('');
+    setSheetSectionFilter('all');
+    setBatchAddedCount(0);
+    setBatchLastAdded(null);
+    setLastMovedLabel(null);
+    if (!selectedCompKey) {
+      setSheetMode('list');
+      setSheetExpanded(false);
+    }
+  }, [selectedCompKey]);
+
+  // Keep Three.js canvas dimensions synced when Bottom Sheet opens, closes, or expands
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      engineRef.current?.syncCanvasSize();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [sheetExpanded, selectedCompKey]);
+
+  const sectionCounts = useMemo(() => {
+    const counts = { gauche: 0, milieu: 0, droite: 0 };
+    for (const med of compartmentMeds) {
+      const sec = sanitizeShelfSection(med.sectionEtagere) ?? 'milieu';
+      counts[sec] += 1;
+    }
+    return counts;
+  }, [compartmentMeds]);
+
+  const filteredCompartmentMeds = useMemo(() => {
+    const q = sheetSearchQuery
+      .trim()
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    const filtered = compartmentMeds.filter((med) => {
+      if (isShelfSelected && sheetSectionFilter !== 'all') {
+        const medSec = sanitizeShelfSection(med.sectionEtagere) ?? 'milieu';
+        if (medSec !== sheetSectionFilter) return false;
+      }
+      if (!q) return true;
+      const haystack = `${med.nomCommercial} ${med.dci} ${med.dosage}`
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      return haystack.includes(q);
+    });
+
+    return filtered.sort((a, b) => {
+      const cmp = a.nomCommercial.localeCompare(b.nomCommercial, 'fr', {
+        sensitivity: 'base',
+      });
+      return sheetSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [compartmentMeds, isShelfSelected, sheetSectionFilter, sheetSearchQuery, sheetSortOrder]);
+
+  const movableMeds = useMemo(() => {
+    if (sheetMode !== 'move-here' || !selectedCompKey) return [];
+    const currentIds = new Set(compartmentMeds.map((m) => m.id));
+    const candidates = medications.filter((m) => !currentIds.has(m.id));
+    const trimmed = moveSearchQuery.trim();
+    if (trimmed.length > 0) {
+      return searchMedications(candidates, trimmed, 'all')
+        .slice(0, 25)
+        .map((r) => r.medication);
+    }
+    return candidates
+      .slice()
+      .sort((a, b) =>
+        a.nomCommercial.localeCompare(b.nomCommercial, 'fr', { sensitivity: 'base' })
+      )
+      .slice(0, 25);
+  }, [sheetMode, selectedCompKey, compartmentMeds, medications, moveSearchQuery]);
+
+  const handleTargetMedicationIn3D = useCallback(
+    (med: Medication) => {
+      triggerHapticFeedback();
+      lastFocusedGuidanceKeyRef.current = null;
+      if (sheetExpanded) {
+        setSheetExpanded(false);
+      }
+      if (onHighlightMedication) {
+        onHighlightMedication(med);
+      } else {
+        setInternalHighlightedMed(med);
+      }
+    },
+    [onHighlightMedication, sheetExpanded]
+  );
+
+  const handleOpenBatchAdd = () => {
+    setSheetMode((prev) => {
+      const next = prev === 'batch-add' ? 'list' : 'batch-add';
+      if (next === 'batch-add') {
+        window.requestAnimationFrame(() => batchNameInputRef.current?.focus());
+      }
+      return next;
+    });
+    setLastMovedLabel(null);
+  };
+
+  const handleOpenMoveHere = () => {
+    setSheetMode((prev) => (prev === 'move-here' ? 'list' : 'move-here'));
+    setMoveSearchQuery('');
+    setLastMovedLabel(null);
+  };
+
+  const handleBatchAddSubmit = (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmedName = batchNom.trim();
+    if (!trimmedName || !selectedUnit || !selectedCompartment || !onQuickBatchAddMedication) {
+      return;
+    }
+
+    const section: ShelfSection | undefined = isShelfSelected ? batchSection : undefined;
+    const emplacementExact = formatFull3DLocation(
+      selectedUnit,
+      selectedCompartment.compartmentType,
+      selectedCompartment.compartmentIndex,
+      section
+    );
+
+    onQuickBatchAddMedication({
+      nomCommercial: trimmedName,
+      dosage: batchDosage.trim() || 'Standard',
+      dci: batchDci.trim() || undefined,
+      zoneId: selectedUnit.zoneId,
+      emplacementExact,
+      furniture3dId: selectedUnit.id,
+      compartmentType: selectedCompartment.compartmentType,
+      compartmentIndex: selectedCompartment.compartmentIndex,
+      sectionEtagere: section,
+    });
+
+    triggerHapticFeedback();
+    setBatchAddedCount((prev) => prev + 1);
+    setBatchLastAdded(trimmedName);
+    setBatchNom('');
+    window.requestAnimationFrame(() => {
+      batchNameInputRef.current?.focus();
+    });
+  };
+
+  const handleMoveMedicationHere = (med: Medication) => {
+    if (!selectedUnit || !selectedCompartment || !onMoveMedicationToCompartment) return;
+    const section: ShelfSection | undefined = isShelfSelected ? moveSection : undefined;
+    const emplacementExact = formatFull3DLocation(
+      selectedUnit,
+      selectedCompartment.compartmentType,
+      selectedCompartment.compartmentIndex,
+      section
+    );
+    onMoveMedicationToCompartment(med.id, {
+      zoneId: selectedUnit.zoneId,
+      emplacementExact,
+      furniture3dId: selectedUnit.id,
+      compartmentType: selectedCompartment.compartmentType,
+      compartmentIndex: selectedCompartment.compartmentIndex,
+      sectionEtagere: section,
+    });
+    triggerHapticFeedback();
+    setLastMovedLabel(med.nomCommercial);
+  };
 
   const handleStartEditRule = () => {
     if (!selectedUnit) return;
@@ -2816,6 +3344,8 @@ export function Pharmacy3DMap({
   const handleCloseSheet = () => {
     setSelectedCompartment(null);
     setIsEditingRule(false);
+    setSheetMode('list');
+    setSheetExpanded(false);
     if (activeHighlightedMedication || fallbackTarget) {
       handleClearAllGuidance();
     }
@@ -2826,6 +3356,7 @@ export function Pharmacy3DMap({
     index: number
   ) => {
     if (!selectedUnit) return;
+    triggerHapticFeedback();
     setSelectedCompartment({
       unitId: selectedUnit.id,
       compartmentType: type,
@@ -3170,17 +3701,23 @@ export function Pharmacy3DMap({
       <div
         className={
           isFullscreen
-            ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F6F7F9] dark:bg-[#0B111A]'
-            : 'relative overflow-hidden rounded-2xl border border-slate-200 bg-[#F6F7F9] shadow-xs dark:border-slate-800 dark:bg-[#0B111A]'
+            ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none bg-[#F6F7F9] dark:bg-[#0B111A]'
+            : 'relative overflow-hidden overscroll-none rounded-2xl border border-slate-200 bg-[#F6F7F9] shadow-xs dark:border-slate-800 dark:bg-[#0B111A]'
         }
         data-active-preset={activePreset}
         data-isolated-aisle={isolatedAisle ?? 'none'}
         data-selected-compartment={selectedCompKey ?? 'none'}
       >
         {/* Dedicated Empty WebGL Canvas Mount Container + Floating Controls */}
-        <div className={isFullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
+        <div
+          className={
+            isFullscreen
+              ? 'relative min-h-0 flex-1 touch-none overscroll-none select-none'
+              : 'relative touch-none overscroll-none select-none'
+          }
+        >
           {/* Top-Left & Top-Right Compact Static Controls (solid surfaces, zero backdrop-blur over WebGL, 375px safe) */}
-          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
+          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2 select-none">
             {navigationMode === 'orbit' ? (
               <button
                 type="button"
@@ -3188,7 +3725,7 @@ export function Pharmacy3DMap({
                   setIsolationEnabled((prev) => !prev);
                 }}
                 aria-pressed={isolationEnabled && focusedUnitIds !== null}
-                className={`pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] ${
+                className={`pointer-events-auto inline-flex min-h-[44px] touch-none items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] ${
                   isolationEnabled && focusedUnitIds !== null
                     ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
                     : 'border-slate-200 bg-white/95 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100'
@@ -3215,7 +3752,7 @@ export function Pharmacy3DMap({
             <button
               type="button"
               onClick={onOpenStructureModal}
-              className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100"
+              className="pointer-events-auto inline-flex min-h-[44px] touch-none items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100"
             >
               <SlidersHorizontal
                 className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
@@ -3229,11 +3766,13 @@ export function Pharmacy3DMap({
           <div
             ref={canvasMountRef}
             data-testid="pharmacy-3d-canvas-host"
-            className={`w-full touch-none overscroll-contain ${
+            className={`w-full touch-none overscroll-none select-none ${
               isFullscreen
                 ? 'h-full'
+                : selectedUnit && sheetExpanded
+                ? 'h-[24dvh] min-h-[180px] sm:h-[30dvh]'
                 : selectedUnit
-                ? 'h-[40dvh] min-h-[300px] sm:h-[46dvh] sm:min-h-[340px] sm:max-h-[440px]'
+                ? 'h-[40dvh] min-h-[290px] sm:h-[46dvh] sm:min-h-[340px] sm:max-h-[440px]'
                 : 'h-[56dvh] min-h-[390px] sm:h-[62dvh] sm:max-h-[600px]'
             }`}
           />
@@ -3251,7 +3790,7 @@ export function Pharmacy3DMap({
               onPointerCancel={handleJoystickPointerEnd}
               onLostPointerCapture={handleJoystickPointerEnd}
               onContextMenu={(e) => e.preventDefault()}
-              className="absolute bottom-3 left-3 z-20 flex h-[112px] w-[112px] touch-none select-none items-center justify-center rounded-full border-2 border-white/75 bg-slate-900/35 shadow-md dark:border-emerald-400/55 dark:bg-slate-950/55"
+              className="absolute bottom-3 left-3 z-20 flex h-[112px] w-[112px] touch-none overscroll-none select-none items-center justify-center rounded-full border-2 border-white/75 bg-slate-900/35 shadow-md dark:border-emerald-400/55 dark:bg-slate-950/55"
             >
               {/* Subtle cardinal direction markers */}
               <span
@@ -3295,7 +3834,7 @@ export function Pharmacy3DMap({
               role="toolbar"
               aria-label="Contrôles de zoom, caméra et plein écran 3D"
               data-testid="map3d-zoom-controls"
-              className={`absolute right-2.5 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-sm dark:border-slate-700 dark:bg-[#131C2B]/95 ${
+              className={`absolute right-2.5 z-10 flex touch-none overscroll-none select-none flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-sm dark:border-slate-700 dark:bg-[#131C2B]/95 ${
                 selectedUnit ? 'bottom-2.5' : 'top-1/2 -translate-y-1/2'
               }`}
             >
@@ -3433,57 +3972,111 @@ export function Pharmacy3DMap({
           )}
         </div>
 
-        {/* Compact Docked Bottom Sheet for Selected Shelf / Drawer / Unit (never hides the 3D shelf) */}
+        {/* Scalable Docked Bottom Sheet (Aperçu compact vs Déplier en grand + 30–80 meds/niveau + Ajout en série + Déplacer ici) */}
         {selectedUnit && selectedCompartment && (
           <section
             aria-label={`Détails ${selectedUnit.name}`}
             data-testid="map3d-bottom-sheet"
+            data-sheet-expanded={sheetExpanded ? 'true' : 'false'}
             className={`border-t border-slate-200 bg-white dark:border-slate-700 dark:bg-[#131C2B] ${
-              isFullscreen ? 'max-h-[40dvh] shrink-0 overflow-y-auto' : ''
+              isFullscreen
+                ? sheetExpanded
+                  ? 'max-h-[70dvh] shrink-0 overflow-y-auto overscroll-contain'
+                  : 'max-h-[38dvh] shrink-0 overflow-y-auto overscroll-contain'
+                : ''
             }`}
           >
-            {/* Colored Top Strip Header */}
-            <div
-              className={`flex items-start justify-between gap-3 px-4 py-3 text-white ${
-                isFullscreen ? 'sticky top-0 z-10' : ''
-              }`}
-              style={{
-                backgroundColor: getUnitZoneColor(selectedUnit, zonesById),
-                color: selectedZone?.couleurTexte ?? '#FFFFFF',
-              }}
-            >
-              <div className="min-w-0">
-                <p className="text-[11px] font-bold text-white/90">
-                  {selectedZone ? selectedZone.nom : selectedUnit.shortLabel}
-                  <span className="mx-1.5" aria-hidden="true">
-                    ·
-                  </span>
-                  <span>
-                    {formatCompartmentName(
-                      selectedUnit,
-                      selectedCompartment.compartmentType,
-                      selectedCompartment.compartmentIndex
-                    )}
-                  </span>
-                </p>
-                <h2 className="truncate text-base font-extrabold tracking-tight">
-                  {selectedUnit.name}
-                </h2>
-              </div>
-
+            {/* Sticky Header + Mobile Thumb Grab Bar */}
+            <div className={isFullscreen ? 'sticky top-0 z-10' : ''}>
               <button
                 type="button"
-                onClick={handleCloseSheet}
-                aria-label="Fermer le panneau du meuble"
-                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-black/20 text-white hover:bg-black/30"
+                onClick={() => setSheetExpanded((prev) => !prev)}
+                data-testid="map3d-sheet-expand-handle"
+                aria-expanded={sheetExpanded}
+                aria-label={
+                  sheetExpanded
+                    ? 'Réduire le panneau en mode Aperçu'
+                    : 'Déplier le panneau en grand'
+                }
+                className="flex min-h-[34px] w-full items-center justify-center gap-2 border-b border-slate-200/80 bg-slate-50 px-4 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className="h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600"
+                />
+                <span>{sheetExpanded ? 'Mode Aperçu' : 'Déplier en grand'}</span>
+                {sheetExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
               </button>
+
+              {/* Colored Top Strip Header */}
+              <div
+                className="flex items-start justify-between gap-3 px-4 py-2.5 text-white"
+                style={{
+                  backgroundColor: getUnitZoneColor(selectedUnit, zonesById),
+                  color: selectedZone?.couleurTexte ?? '#FFFFFF',
+                }}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-bold text-white/90">
+                    {selectedZone ? selectedZone.nom : selectedUnit.shortLabel}
+                    <span className="mx-1.5" aria-hidden="true">
+                      ·
+                    </span>
+                    <span>
+                      {formatCompartmentName(
+                        selectedUnit,
+                        selectedCompartment.compartmentType,
+                        selectedCompartment.compartmentIndex
+                      )}
+                    </span>
+                  </p>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <h2 className="truncate text-base font-extrabold tracking-tight">
+                      {selectedUnit.name}
+                    </h2>
+                    <span
+                      data-testid="map3d-compartment-count"
+                      className="font-mono text-xs font-bold text-white/95 tabular-nums"
+                    >
+                      · {compartmentMeds.length}{' '}
+                      {compartmentMeds.length > 1 ? 'médicaments' : 'médicament'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSheetExpanded((prev) => !prev)}
+                    aria-label={sheetExpanded ? 'Réduire le panneau' : 'Déplier en grand'}
+                    title={sheetExpanded ? 'Mode Aperçu' : 'Déplier en grand'}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-black/20 text-white hover:bg-black/30"
+                  >
+                    {sheetExpanded ? (
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCloseSheet}
+                    aria-label="Fermer le panneau du meuble"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-black/20 text-white hover:bg-black/30"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <div className="space-y-3 p-4">
+            <div className="space-y-3 p-3.5 sm:p-4">
               {/* Quick Compartment Switcher inside the selected furniture (great for mobile thumbs) */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
                 {selectedUnit.type === 'counter' &&
                   Array.from({ length: selectedUnit.drawersCount }, (_, i) => i + 1).map(
                     (idx) => {
@@ -3499,7 +4092,7 @@ export function Pharmacy3DMap({
                           key={`u-${idx}`}
                           type="button"
                           onClick={() => handleSelectCompartmentInUnit('unit', idx)}
-                          className={`min-h-[34px] rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                          className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
                             active
                               ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
@@ -3533,7 +4126,7 @@ export function Pharmacy3DMap({
                           key={`s-${idx}`}
                           type="button"
                           onClick={() => handleSelectCompartmentInUnit('shelf', idx)}
-                          className={`min-h-[34px] rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                          className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
                             active
                               ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
@@ -3562,7 +4155,7 @@ export function Pharmacy3DMap({
                           key={`d-${idx}`}
                           type="button"
                           onClick={() => handleSelectCompartmentInUnit('drawer', idx)}
-                          className={`min-h-[34px] rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                          className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
                             active
                               ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
                               : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
@@ -3576,161 +4169,569 @@ export function Pharmacy3DMap({
                   )}
               </div>
 
-              {/* Editable Sorting Rule of this Furniture Unit */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-white">
-                    <Layers
-                      className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400"
-                      aria-hidden="true"
-                    />
-                    <span>Règle de classement du meuble</span>
-                  </div>
-                  {!isEditingRule && (
-                    <button
-                      type="button"
-                      onClick={handleStartEditRule}
-                      className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#047857] hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
-                    >
-                      <Edit3 className="h-3 w-3" aria-hidden="true" />
-                      <span>Modifier</span>
-                    </button>
-                  )}
-                </div>
-
-                {isEditingRule ? (
-                  <div className="mt-2 space-y-2">
-                    <input
-                      type="text"
-                      aria-label="Règle de classement du meuble"
-                      value={ruleDraft}
-                      onChange={(e) => setRuleDraft(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-950 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsEditingRule(false)}
-                        className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                      >
-                        Annuler
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSaveRule}
-                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#047857] px-3 text-xs font-bold text-white hover:bg-[#065F46]"
-                      >
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Enregistrer</span>
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="mt-1 text-xs font-medium leading-relaxed text-slate-700 dark:text-slate-300">
-                    {selectedUnit.sortingRule}
-                  </p>
-                )}
-              </div>
-
-              {/* Medications in this exact compartment + Quick Add Button */}
-              <div>
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-extrabold text-slate-950 dark:text-white">
-                    Médicaments dans{' '}
-                    {formatCompartmentName(
-                      selectedUnit,
-                      selectedCompartment.compartmentType,
-                      selectedCompartment.compartmentIndex
-                    )}{' '}
-                    ({compartmentMeds.length})
-                  </h3>
-
+              {/* Primary 3D-to-Database Action Bar: Ajout rapide en série · Déplacer ici · Fiche complète */}
+              <div className="flex flex-wrap items-center gap-2">
+                {onQuickBatchAddMedication && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const loc = formatFull3DLocation(
-                        selectedUnit,
-                        selectedCompartment.compartmentType,
-                        selectedCompartment.compartmentIndex
-                      );
-                      onPlaceMedicationHere({
-                        zoneId: selectedUnit.zoneId,
-                        emplacementExact: loc,
-                        furniture3dId: selectedUnit.id,
-                        compartmentType: selectedCompartment.compartmentType,
-                        compartmentIndex: selectedCompartment.compartmentIndex,
-                      });
-                    }}
-                    className="inline-flex min-h-[36px] items-center gap-1 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-transform hover:bg-[#065F46] active:scale-[0.98]"
+                    data-testid="map3d-batch-add-toggle"
+                    onClick={handleOpenBatchAdd}
+                    aria-pressed={sheetMode === 'batch-add'}
+                    className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl px-3 text-xs font-extrabold transition-colors active:scale-[0.98] ${
+                      sheetMode === 'batch-add'
+                        ? 'bg-slate-950 text-white dark:bg-emerald-400 dark:text-slate-950'
+                        : 'bg-[#047857] text-white hover:bg-[#065F46]'
+                    }`}
                   >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Placer un médicament ici</span>
+                    <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>+ Ajout rapide en série</span>
                   </button>
-                </div>
-
-                {compartmentMeds.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    Aucun médicament enregistré sur cet emplacement précis.
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {compartmentMeds.map((med) => {
-                      const isTarget = activeHighlightedMedication?.id === med.id;
-                      return (
-                        <button
-                          key={med.id}
-                          type="button"
-                          onClick={() => onSelectMedication(med)}
-                          className={`flex min-h-[48px] w-full items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
-                            isTarget
-                              ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/20 dark:border-emerald-400 dark:bg-emerald-950/50'
-                              : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800'
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-baseline gap-2">
-                              <span className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
-                                {med.nomCommercial}
-                              </span>
-                              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
-                                {med.dosage}
-                              </span>
-                            </div>
-                            <p className="truncate text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                              {med.dci}
-                            </p>
-                          </div>
-                          <ArrowRight
-                            className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
-                            aria-hidden="true"
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
                 )}
 
-                {/* Other medications in the same cabinet for quick awareness */}
-                {otherUnitMeds.length > 0 && (
-                  <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
-                    <p className="mb-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                      Autres médicaments dans {selectedUnit.name} ({otherUnitMeds.length})
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {otherUnitMeds.map((med) => (
-                        <button
-                          key={med.id}
-                          type="button"
-                          onClick={() => onSelectMedication(med)}
-                          className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                        >
-                          {med.nomCommercial}
-                        </button>
-                      ))}
+                {onMoveMedicationToCompartment && (
+                  <button
+                    type="button"
+                    data-testid="map3d-move-here-toggle"
+                    onClick={handleOpenMoveHere}
+                    aria-pressed={sheetMode === 'move-here'}
+                    className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors active:scale-[0.98] ${
+                      sheetMode === 'move-here'
+                        ? 'border-slate-950 bg-slate-950 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Déplacer ici</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sec: ShelfSection | undefined = isShelfSelected
+                      ? sheetSectionFilter !== 'all'
+                        ? sheetSectionFilter
+                        : 'milieu'
+                      : undefined;
+                    const loc = formatFull3DLocation(
+                      selectedUnit,
+                      selectedCompartment.compartmentType,
+                      selectedCompartment.compartmentIndex,
+                      sec
+                    );
+                    onPlaceMedicationHere({
+                      zoneId: selectedUnit.zoneId,
+                      emplacementExact: loc,
+                      furniture3dId: selectedUnit.id,
+                      compartmentType: selectedCompartment.compartmentType,
+                      compartmentIndex: selectedCompartment.compartmentIndex,
+                      sectionEtagere: sec,
+                    });
+                  }}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Fiche complète</span>
+                </button>
+              </div>
+
+              {/* MODE 1: Ultra-Fast Locked Batch Add Form ("Ajout rapide en série") */}
+              {sheetMode === 'batch-add' && onQuickBatchAddMedication && (
+                <form
+                  onSubmit={handleBatchAddSubmit}
+                  data-testid="map3d-batch-add-form"
+                  className="space-y-3 rounded-xl border-2 border-[#047857]/35 bg-emerald-50/40 p-3.5 dark:border-emerald-500/40 dark:bg-emerald-950/20"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[#047857] dark:text-emerald-300">
+                      <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        Verrouillé : {selectedUnit.shortLabel} ·{' '}
+                        {formatCompartmentName(
+                          selectedUnit,
+                          selectedCompartment.compartmentType,
+                          selectedCompartment.compartmentIndex
+                        )}
+                      </span>
+                    </div>
+                    {batchAddedCount > 0 && (
+                      <span className="font-mono text-[11px] font-bold text-[#047857] tabular-nums dark:text-emerald-300">
+                        +{batchAddedCount} ajouté{batchAddedCount > 1 ? 's' : ''}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div className="sm:col-span-1">
+                      <label
+                        htmlFor="batch-med-nom"
+                        className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300"
+                      >
+                        Nom commercial *
+                      </label>
+                      <input
+                        ref={batchNameInputRef}
+                        id="batch-med-nom"
+                        data-testid="map3d-batch-nom-input"
+                        type="text"
+                        required
+                        autoComplete="off"
+                        value={batchNom}
+                        onChange={(e) => setBatchNom(e.target.value)}
+                        placeholder="Ex. Doliprane"
+                        className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="batch-med-dosage"
+                        className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300"
+                      >
+                        Dosage
+                      </label>
+                      <input
+                        id="batch-med-dosage"
+                        data-testid="map3d-batch-dosage-input"
+                        type="text"
+                        autoComplete="off"
+                        value={batchDosage}
+                        onChange={(e) => setBatchDosage(e.target.value)}
+                        placeholder="Ex. 1000 mg"
+                        className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="batch-med-dci"
+                        className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300"
+                      >
+                        DCI (optionnel)
+                      </label>
+                      <input
+                        id="batch-med-dci"
+                        data-testid="map3d-batch-dci-input"
+                        type="text"
+                        autoComplete="off"
+                        value={batchDci}
+                        onChange={(e) => setBatchDci(e.target.value)}
+                        placeholder="Ex. Paracétamol"
+                        className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                      />
                     </div>
                   </div>
-                )}
-              </div>
+
+                  {isShelfSelected && (
+                    <div>
+                      <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                        Position sur l’étagère
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Position horizontale sur l'étagère"
+                        className="grid grid-cols-3 gap-1.5"
+                      >
+                        {(['gauche', 'milieu', 'droite'] as const).map((sec) => {
+                          const active = batchSection === sec;
+                          return (
+                            <button
+                              key={sec}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setBatchSection(sec)}
+                              className={`min-h-[42px] rounded-xl border text-xs font-extrabold transition-colors ${
+                                active
+                                  ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                              }`}
+                            >
+                              {formatShelfSectionLabel(sec)}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <button
+                      type="submit"
+                      data-testid="map3d-batch-submit-btn"
+                      className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#047857] px-4 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                    >
+                      <Check className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Enregistrer + Suivant</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSheetMode('list')}
+                      className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      Terminer
+                    </button>
+                  </div>
+
+                  {batchLastAdded && (
+                    <p
+                      role="status"
+                      className="text-[11px] font-bold text-[#047857] dark:text-emerald-300"
+                    >
+                      Ajouté en 3D : {batchLastAdded}
+                    </p>
+                  )}
+                </form>
+              )}
+
+              {/* MODE 2: 1-Tap Reassign Existing Medication Here ("Déplacer ici") */}
+              {sheetMode === 'move-here' && onMoveMedicationToCompartment && (
+                <div
+                  data-testid="map3d-move-here-panel"
+                  className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-900/70"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      Réaffecter un médicament vers cet emplacement
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSheetMode('list')}
+                      className="text-xs font-bold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white"
+                    >
+                      Fermer
+                    </button>
+                  </div>
+
+                  {isShelfSelected && (
+                    <div
+                      role="group"
+                      aria-label="Section cible sur l'étagère"
+                      className="grid grid-cols-3 gap-1.5"
+                    >
+                      {(['gauche', 'milieu', 'droite'] as const).map((sec) => {
+                        const active = moveSection === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setMoveSection(sec)}
+                            className={`min-h-[38px] rounded-lg border text-xs font-bold transition-colors ${
+                              active
+                                ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                            }`}
+                          >
+                            {formatShelfSectionLabel(sec)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={moveSearchQuery}
+                      onChange={(e) => setMoveSearchQuery(e.target.value)}
+                      placeholder="Rechercher un produit existant (nom, DCI)..."
+                      aria-label="Rechercher un médicament à déplacer ici"
+                      className="h-10 w-full rounded-xl border border-slate-300 bg-white pr-3 pl-8 text-xs font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                    />
+                  </div>
+
+                  {lastMovedLabel && (
+                    <p
+                      role="status"
+                      className="text-[11px] font-bold text-[#047857] dark:text-emerald-300"
+                    >
+                      Déplacé ici : {lastMovedLabel}
+                    </p>
+                  )}
+
+                  <div className="max-h-[210px] space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
+                    {movableMeds.length === 0 ? (
+                      <p className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                        Aucun autre médicament trouvé.
+                      </p>
+                    ) : (
+                      movableMeds.map((med) => (
+                        <div
+                          key={med.id}
+                          className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-950"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-extrabold text-slate-950 dark:text-white">
+                              {med.nomCommercial}{' '}
+                              {med.dosage && med.dosage !== 'Standard' && (
+                                <span className="font-mono font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+                                  {med.dosage}
+                                </span>
+                              )}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                              {med.emplacementExact}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveMedicationHere(med)}
+                            className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-xs font-bold text-white hover:bg-[#065F46] active:scale-[0.98]"
+                          >
+                            <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Déplacer</span>
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* MODE 3: Scalable Medication List (optimized for 30–80 meds/level) */}
+              {sheetMode === 'list' && (
+                <div>
+                  {/* Instant Filter Bar + A–Z Sort + Gauche/Milieu/Droite Filter whenever > 5 meds */}
+                  {compartmentMeds.length > 5 && (
+                    <div
+                      data-testid="map3d-sheet-filter-bar"
+                      className="mb-2.5 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-900/70"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <div className="relative min-w-0 flex-1">
+                          <Search
+                            className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            value={sheetSearchQuery}
+                            onChange={(e) => setSheetSearchQuery(e.target.value)}
+                            placeholder={`Filtrer parmi ${compartmentMeds.length} produits...`}
+                            aria-label="Filtrer les médicaments de cette étagère"
+                            className="h-9 w-full rounded-lg border border-slate-200 bg-white pr-2.5 pl-8 text-xs font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSheetSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))
+                          }
+                          aria-label={
+                            sheetSortOrder === 'asc'
+                              ? 'Tri A vers Z (cliquer pour inverser)'
+                              : 'Tri Z vers A (cliquer pour inverser)'
+                          }
+                          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                        >
+                          {sheetSortOrder === 'asc' ? (
+                            <ArrowDownAZ className="h-3.5 w-3.5" aria-hidden="true" />
+                          ) : (
+                            <ArrowUpZA className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>{sheetSortOrder === 'asc' ? 'A–Z' : 'Z–A'}</span>
+                        </button>
+                      </div>
+
+                      {isShelfSelected && (
+                        <div
+                          role="group"
+                          aria-label="Filtrer par tiers d'étagère"
+                          className="grid grid-cols-4 gap-1"
+                        >
+                          {(
+                            [
+                              { id: 'all', label: 'Tous', count: compartmentMeds.length },
+                              { id: 'gauche', label: 'Gauche', count: sectionCounts.gauche },
+                              { id: 'milieu', label: 'Milieu', count: sectionCounts.milieu },
+                              { id: 'droite', label: 'Droite', count: sectionCounts.droite },
+                            ] as const
+                          ).map((tab) => {
+                            const active = sheetSectionFilter === tab.id;
+                            return (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setSheetSectionFilter(tab.id)}
+                                className={`min-h-[34px] rounded-lg border px-1.5 text-[11px] font-bold tabular-nums transition-colors ${
+                                  active
+                                    ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                                }`}
+                              >
+                                {tab.label} ({tab.count})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {compartmentMeds.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      Aucun médicament enregistré sur cet emplacement précis.
+                    </p>
+                  ) : filteredCompartmentMeds.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      Aucun résultat pour ce filtre sur cette étagère.
+                    </p>
+                  ) : (
+                    <div
+                      className={`space-y-1.5 overflow-y-auto overscroll-contain pr-0.5 ${
+                        sheetExpanded ? 'max-h-[52dvh]' : 'max-h-[220px]'
+                      }`}
+                    >
+                      {filteredCompartmentMeds.map((med) => {
+                        const isTarget = activeHighlightedMedication?.id === med.id;
+                        const sectionLabel = isShelfSelected
+                          ? formatShelfSectionLabel(
+                              sanitizeShelfSection(med.sectionEtagere) ?? 'milieu'
+                            )
+                          : null;
+                        return (
+                          <div
+                            key={med.id}
+                            className={`flex min-h-[50px] items-center justify-between gap-2 rounded-xl border p-1.5 transition-colors ${
+                              isTarget
+                                ? 'border-emerald-500 bg-emerald-50 ring-2 ring-emerald-500/20 dark:border-emerald-400 dark:bg-emerald-950/50'
+                                : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/80'
+                            }`}
+                          >
+                            {/* Tap left/main area to target & illuminate exact 3D shelf section */}
+                            <button
+                              type="button"
+                              onClick={() => handleTargetMedicationIn3D(med)}
+                              className="min-w-0 flex-1 rounded-lg px-2 py-1 text-left focus:outline-none"
+                              title="Localiser sur l'étagère 3D"
+                            >
+                              <div className="flex items-baseline gap-2">
+                                <span className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
+                                  {med.nomCommercial}
+                                </span>
+                                {med.dosage && med.dosage !== 'Standard' && (
+                                  <span className="shrink-0 font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+                                    {med.dosage}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="truncate text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                                <span>{med.dci}</span>
+                                {sectionLabel && (
+                                  <>
+                                    <span className="mx-1.5 text-slate-400" aria-hidden="true">
+                                      ·
+                                    </span>
+                                    <span className="font-bold text-[#047857] dark:text-emerald-400">
+                                      {sectionLabel}
+                                    </span>
+                                  </>
+                                )}
+                              </p>
+                            </button>
+
+                            {/* Direct "Conseil" button opens the patient counseling sheet */}
+                            <button
+                              type="button"
+                              onClick={() => onSelectMedication(med)}
+                              aria-label={`Ouvrir la fiche conseil de ${med.nomCommercial}`}
+                              className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                            >
+                              <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Conseil</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Editable Sorting Rule of this Furniture Unit */}
+                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-white">
+                        <Layers
+                          className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400"
+                          aria-hidden="true"
+                        />
+                        <span>Règle de classement du meuble</span>
+                      </div>
+                      {!isEditingRule && (
+                        <button
+                          type="button"
+                          onClick={handleStartEditRule}
+                          className="inline-flex min-h-[30px] items-center gap-1 rounded-lg px-2 text-xs font-bold text-[#047857] hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/50"
+                        >
+                          <Edit3 className="h-3 w-3" aria-hidden="true" />
+                          <span>Modifier</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {isEditingRule ? (
+                      <div className="mt-2 space-y-2">
+                        <input
+                          type="text"
+                          aria-label="Règle de classement du meuble"
+                          value={ruleDraft}
+                          onChange={(e) => setRuleDraft(e.target.value)}
+                          className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-950 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setIsEditingRule(false)}
+                            className="min-h-[34px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            Annuler
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleSaveRule}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#047857] px-3 text-xs font-bold text-white hover:bg-[#065F46]"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Enregistrer</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs font-medium leading-relaxed text-slate-700 dark:text-slate-300">
+                        {selectedUnit.sortingRule}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Other medications in the same cabinet for quick awareness */}
+                  {otherUnitMeds.length > 0 && (
+                    <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                      <p className="mb-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                        Autres médicaments dans {selectedUnit.name} ({otherUnitMeds.length})
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {otherUnitMeds.slice(0, 18).map((med) => (
+                          <button
+                            key={med.id}
+                            type="button"
+                            onClick={() => handleTargetMedicationIn3D(med)}
+                            className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            {med.nomCommercial}
+                          </button>
+                        ))}
+                        {otherUnitMeds.length > 18 && (
+                          <span className="inline-flex min-h-[34px] items-center px-1.5 font-mono text-[11px] font-bold text-slate-500 tabular-nums dark:text-slate-400">
+                            +{otherUnitMeds.length - 18} autres
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </section>
         )}

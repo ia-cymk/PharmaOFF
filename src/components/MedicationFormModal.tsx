@@ -3,10 +3,12 @@ import { Camera, Check, ChevronDown, ChevronUp, Plus, Save, Trash2, X } from 'lu
 import type {
   Medication,
   MomentPrise,
+  ShelfSection,
   StatutGrossesse,
   StatutOrdonnance,
   Zone,
 } from '../data/pharmacyData';
+import { formatShelfSectionLabel } from '../data/pharmacy3dLayout';
 import type { QuickMedicationInput } from '../utils/pharmacyStorage';
 import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
 import {
@@ -48,6 +50,7 @@ export function MedicationFormModal({
   const [dci, setDci] = useState('');
   const [zoneId, setZoneId] = useState(fallbackZone);
   const [emplacementExact, setEmplacementExact] = useState('');
+  const [sectionEtagere, setSectionEtagere] = useState<ShelfSection | undefined>(undefined);
   const [noteRapide, setNoteRapide] = useState('');
 
   // Optional advanced counseling details
@@ -79,6 +82,7 @@ export function MedicationFormModal({
       setDci(initialMedication.dci === 'Non précisée' ? '' : initialMedication.dci);
       setZoneId(initialMedication.zoneId);
       setEmplacementExact(initialMedication.emplacementExact);
+      setSectionEtagere(initialMedication.sectionEtagere);
       setNoteRapide(initialMedication.regleParticuliere ?? '');
       setDosage(initialMedication.dosage === 'Standard' ? '' : initialMedication.dosage);
       setFormeGalenique(
@@ -116,6 +120,7 @@ export function MedicationFormModal({
       setDci('');
       setZoneId(fallbackZone);
       setEmplacementExact(default3DPrefill?.emplacementExact ?? '');
+      setSectionEtagere(default3DPrefill?.sectionEtagere);
       setNoteRapide('');
       setDosage('');
       setFormeGalenique('');
@@ -211,6 +216,7 @@ export function MedicationFormModal({
         compartmentIndex: initialMedication
           ? initialMedication.compartmentIndex
           : default3DPrefill?.compartmentIndex,
+        sectionEtagere,
         noteRapide: noteRapide.trim() || undefined,
         momentPrise,
         frigo,
@@ -393,6 +399,40 @@ export function MedicationFormModal({
                 })}
               </div>
             )}
+          </div>
+
+          {/* Position horizontale sur l'étagère (Gauche · Milieu · Droite) */}
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+              Position sur l’étagère en 3D{' '}
+              <span className="font-normal text-slate-500">(optionnelle)</span>
+            </span>
+            <div
+              role="group"
+              aria-label="Position horizontale sur l'étagère en 3D"
+              className="grid grid-cols-3 gap-2"
+            >
+              {(['gauche', 'milieu', 'droite'] as const).map((sec) => {
+                const isSelected = sectionEtagere === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() =>
+                      setSectionEtagere((prev) => (prev === sec ? undefined : sec))
+                    }
+                    className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors active:scale-[0.98] ${
+                      isSelected
+                        ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                    }`}
+                  >
+                    {formatShelfSectionLabel(sec)}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Note rapide */}

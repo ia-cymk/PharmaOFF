@@ -1,19 +1,29 @@
 import * as THREE from 'three';
 import {
   FLOOR_MARKERS,
+  getShelfSectionOffsetRatio,
   getUnitZoneColor,
   type AisleId,
   type CompartmentType,
   type FloorMarkerConfig,
+  type Furniture3DType,
   type Furniture3DUnit,
   type Pharmacy3DLayoutConfig,
   type Vector3Tuple,
 } from '../data/pharmacy3dLayout';
 import type { Zone } from '../data/pharmacyData';
 
+export interface CompartmentMedDensity {
+  total: number;
+  gauche: number;
+  milieu: number;
+  droite: number;
+}
+
 export interface BuiltCompartment {
   key: string;
   unitId: string;
+  unitType: Furniture3DType;
   compartmentType: CompartmentType;
   compartmentIndex: number;
   hitMesh: THREE.Mesh;
@@ -23,6 +33,12 @@ export interface BuiltCompartment {
   highlightGlowMesh: THREE.Mesh;
   highlightGlowMat: THREE.MeshBasicMaterial;
   localCenter: THREE.Vector3;
+  slotWidth: number;
+  slotHeight: number;
+  slotDepth: number;
+  supportTopY: number;
+  frontZ: number;
+  zoneColorHex: string;
   focusDistance: number;
   baseColor: THREE.Color;
   baseEmissive: THREE.Color;
@@ -51,12 +67,17 @@ export interface BuiltFurnitureUnit {
   aisle: AisleId;
   group: THREE.Group;
   worldCenter: THREE.Vector3;
+  worldBox: THREE.Box3;
+  rotationY: number;
   structuralMaterials: THREE.Material[];
   edgeMaterials: THREE.LineBasicMaterial[];
   contactShadowMaterial: THREE.MeshBasicMaterial | null;
   levelBadgeMaterials: THREE.MeshBasicMaterial[];
   levelBadgeGroup: THREE.Group | null;
   compartments: BuiltCompartment[];
+  currentOpacity: number;
+  targetOpacity: number;
+  isCameraOccluded: boolean;
 }
 
 export interface BuiltPharmacyScene {
@@ -65,6 +86,11 @@ export interface BuiltPharmacyScene {
   compartmentsByKey: Map<string, BuiltCompartment>;
   interactables: THREE.Mesh[];
   smartWalls: SmartWallSegment[];
+  medBoxesMesh: THREE.InstancedMesh;
+  updateMedicationBoxes: (
+    densityByCompartment: Record<string, CompartmentMedDensity>
+  ) => void;
+  syncInstancedBoxVisibility: (hiddenUnitIds: Set<string> | null) => void;
   dispose: () => void;
 }
 
@@ -602,13 +628,57 @@ function addArchitecturalEdges(
   mesh.add(line);
 }
 
+function createMedCartonTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  // High-brightness neutral carton base so InstancedMesh per-instance color tints cleanly
+  ctx.fillStyle = '#F8FAFC';
+  ctx.fillRect(0, 0, 128, 128);
+
+  // Subtle top/bottom carton bevel shading
+  const topGrad = ctx.createLinearGradient(0, 0, 0, 26);
+  topGrad.addColorStop(0, 'rgba(255,255,255,0.45)');
+  topGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = topGrad;
+  ctx.fillRect(0, 0, 128, 26);
+
+  const botGrad = ctx.createLinearGradient(0, 100, 0, 128);
+  botGrad.addColorStop(0, 'rgba(15,23,42,0)');
+  botGrad.addColorStop(1, 'rgba(15,23,42,0.16)');
+  ctx.fillStyle = botGrad;
+  ctx.fillRect(0, 100, 128, 28);
+
+  // Crisp pharmaceutical white band across middle of carton
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 44, 128, 34);
+  ctx.fillStyle = 'rgba(15,23,42,0.12)';
+  ctx.fillRect(0, 43, 128, 2);
+  ctx.fillRect(0, 78, 128, 2);
+
+  // Minimal printed label bars inside the band for close-up legibility
+  ctx.fillStyle = 'rgba(15,23,42,0.28)';
+  ctx.fillRect(14, 53, 62, 6);
+  ctx.fillStyle = 'rgba(15,23,42,0.18)';
+  ctx.fillRect(14, 64, 42, 4);
+
+  // Crisp outer carton fold border
+  ctx.strokeStyle = 'rgba(15,23,42,0.18)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 124, 124);
+
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
+}
+
 /**
  * Builds the entire architectural 3D pharmacy scene from data-driven configuration.
  */
 export function buildPharmacy3DScene(params: {
   layout: Pharmacy3DLayoutConfig;
   zonesById: Record<string, Zone>;
-  medCountsByCompartment: Record<string, number>;
+  medsDensityByCompartment: Record<string, CompartmentMedDensity>;
   isDark: boolean;
   maxAnisotropy: number;
   enableShadows: boolean;
@@ -616,7 +686,7 @@ export function buildPharmacy3DScene(params: {
   const {
     layout,
     zonesById,
-    medCountsByCompartment,
+    medsDensityByCompartment,
     isDark,
     maxAnisotropy,
     enableShadows,
@@ -918,9 +988,52 @@ export function buildPharmacy3DScene(params: {
   };
   const handleBarGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.024, 0.022));
   const handlePostGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.02, 0.022));
-  const boxPropGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.11, 0.12));
-  const boxBandGeo = trackGeo(new THREE.BoxGeometry(0.164, 0.032, 0.124));
-  const drawerMedChipGeo = trackGeo(new THREE.BoxGeometry(0.075, 0.042, 0.016));
+
+  // Dedicated invisible Raycaster-only material for full-volume compartment hitboxes
+  // (`mesh.visible = true` + `material.visible = false` => hit by Raycaster, 0 GPU overdraw)
+  const invisibleHitboxMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      visible: false,
+    })
+  );
+
+  // Single GPU InstancedMesh (1 draw call) for 1000+ medication cartons across all shelves & drawers
+  const MAX_MED_BOX_INSTANCES = 1600;
+  const medCartonTex = trackTex(createMedCartonTexture(maxAnisotropy));
+  const medCartonGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
+  const medCartonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: medCartonTex,
+      color: 0xffffff,
+      roughness: 0.42,
+      metalness: 0.04,
+    })
+  );
+  const medBoxesMesh = new THREE.InstancedMesh(
+    medCartonGeo,
+    medCartonMat,
+    MAX_MED_BOX_INSTANCES
+  );
+  medBoxesMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  medBoxesMesh.count = 0;
+  medBoxesMesh.castShadow = enableShadows;
+  medBoxesMesh.receiveShadow = enableShadows;
+  medBoxesMesh.frustumCulled = false;
+  root.add(medBoxesMesh);
+
+  // Pre-allocated scratch buffers for zero-GC InstancedMesh updates & visibility sync
+  const instanceUnitIds: string[] = new Array(MAX_MED_BOX_INSTANCES).fill('');
+  const instanceBaseMatrices = new Float32Array(MAX_MED_BOX_INSTANCES * 16);
+  let activeInstanceCount = 0;
+  const scratchDummy = new THREE.Object3D();
+  const scratchMat4 = new THREE.Matrix4();
+  const scratchZeroMat4 = new THREE.Matrix4().makeScale(0, 0, 0);
+  const scratchColor = new THREE.Color();
+  const scratchBaseZoneCol = new THREE.Color();
+  const scratchWhite = new THREE.Color(0xffffff);
+  const scratchSlate = new THREE.Color(0x0f172a);
+  const scratchLocalPos = new THREE.Vector3();
+  const scratchWorldPos = new THREE.Vector3();
 
   // Helper to build a realistic chrome pull handle with 2 mounting standoffs
   const createChromeHandle = (
@@ -944,15 +1057,6 @@ export function buildPharmacy3DScene(params: {
     g.add(rightPost);
     return g;
   };
-
-  // Shared white medicine carton label band material
-  const medBandMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.45,
-      metalness: 0.02,
-    })
-  );
 
   // ---------------------------------------------------------------------------
   // 2. Build Each Data-Driven Furniture Unit (Multi-Part Architectural Group)
@@ -1084,28 +1188,43 @@ export function buildPharmacy3DScene(params: {
     const appleGreenPopulatedHex = isDark ? 0x558b2f : 0x7cb342;
 
     // Helper to register an interactive compartment (shelf / drawer / counter unit)
+    // Creates a dedicated invisible full-volume hitbox Mesh covering the entire useful space
     const registerCompartment = (opts: {
       compartmentType: CompartmentType;
       compartmentIndex: number;
-      hitMesh: THREE.Mesh;
       visualMaterial: THREE.MeshStandardMaterial;
       baseColor: THREE.Color;
       baseOpacity: number;
       baseTransparent: boolean;
       baseDepthWrite: boolean;
+      hitSize: [number, number, number];
+      hitPos: [number, number, number];
       frameSize: [number, number, number];
       framePos: [number, number, number];
+      slotWidth: number;
+      slotHeight: number;
+      slotDepth: number;
+      supportTopY: number;
+      frontZ: number;
       focusDistance: number;
       hasMeds: boolean;
     }) => {
       const key = makeCompartmentKey(unit.id, opts.compartmentType, opts.compartmentIndex);
-      opts.hitMesh.userData = {
+
+      // Dedicated invisible selection hitbox spanning the entire useful compartment volume
+      const hitMesh = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(...opts.hitSize)),
+        invisibleHitboxMat
+      );
+      hitMesh.position.set(...opts.hitPos);
+      hitMesh.userData = {
         unitId: unit.id,
         compartmentType: opts.compartmentType,
         compartmentIndex: opts.compartmentIndex,
         compartmentKey: key,
       };
-      interactables.push(opts.hitMesh);
+      unitGroup.add(hitMesh);
+      interactables.push(hitMesh);
 
       // Crisp primary outline wireframe
       const frameBoxGeo = trackGeo(new THREE.BoxGeometry(...opts.frameSize));
@@ -1150,15 +1269,22 @@ export function buildPharmacy3DScene(params: {
       const built: BuiltCompartment = {
         key,
         unitId: unit.id,
+        unitType: unit.type,
         compartmentType: opts.compartmentType,
         compartmentIndex: opts.compartmentIndex,
-        hitMesh: opts.hitMesh,
+        hitMesh,
         visualMaterial: opts.visualMaterial,
         highlightFrame,
         highlightFrameMat,
         highlightGlowMesh,
         highlightGlowMat,
         localCenter: new THREE.Vector3(...opts.framePos),
+        slotWidth: opts.slotWidth,
+        slotHeight: opts.slotHeight,
+        slotDepth: opts.slotDepth,
+        supportTopY: opts.supportTopY,
+        frontZ: opts.frontZ,
+        zoneColorHex: zoneHex,
         focusDistance: opts.focusDistance,
         baseColor: opts.baseColor.clone(),
         baseEmissive: new THREE.Color(0x000000),
@@ -1379,7 +1505,7 @@ export function buildPharmacy3DScene(params: {
         for (let d = 0; d < stackedCount; d++) {
           const compIdx = d + 1; // 1 (top) to 4 (bottom)
           const key = makeCompartmentKey(unit.id, 'unit', compIdx);
-          const medCount = medCountsByCompartment[key] ?? 0;
+          const medCount = medsDensityByCompartment[key]?.total ?? 0;
           const hasMeds = medCount > 0;
           const dy = topDrawerStartY - d * (drawerH + drawerGapY);
 
@@ -1452,39 +1578,23 @@ export function buildPharmacy3DScene(params: {
           backBadge.position.set(cx + innerBayW * 0.32, dy, -D / 2 - 0.013);
           unitGroup.add(backBadge);
 
-          // Schematic medication indicator boxes on drawer face when populated
-          if (hasMeds) {
-            const chipMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: 0x047857,
-                roughness: 0.35,
-                metalness: 0.08,
-              })
-            );
-            structuralMaterials.push(chipMat);
-            const chipCount = Math.min(3, medCount);
-            for (let c = 0; c < chipCount; c++) {
-              const chip = new THREE.Mesh(drawerMedChipGeo, chipMat);
-              chip.position.set(
-                cx + innerBayW * 0.28 - c * 0.09,
-                dy - drawerH * 0.2,
-                D / 2 + 0.016
-              );
-              unitGroup.add(chip);
-            }
-          }
-
           registerCompartment({
             compartmentType: 'unit',
             compartmentIndex: compIdx,
-            hitMesh: drawerMesh,
             visualMaterial: drawerMat,
             baseColor: baseCol,
             baseOpacity: 1.0,
             baseTransparent: false,
             baseDepthWrite: true,
+            hitSize: [innerBayW + 0.04, drawerH + drawerGapY * 0.9, D + 0.1],
+            hitPos: [cx, dy, 0],
             frameSize: [innerBayW + 0.036, drawerH + 0.02, D + 0.06],
             framePos: [cx, dy, 0],
+            slotWidth: innerBayW,
+            slotHeight: drawerH,
+            slotDepth: D,
+            supportTopY: dy - drawerH * 0.2,
+            frontZ: D / 2 + 0.018,
             focusDistance: 1.55,
             hasMeds,
           });
@@ -1652,7 +1762,7 @@ export function buildPharmacy3DScene(params: {
       for (let s = 0; s < shelvesCount; s++) {
         const shelfIdx = s + 1;
         const key = makeCompartmentKey(unit.id, 'shelf', shelfIdx);
-        const medCount = medCountsByCompartment[key] ?? 0;
+        const medCount = medsDensityByCompartment[key]?.total ?? 0;
         const hasMeds = medCount > 0;
 
         const boardThickness = 0.028;
@@ -1711,57 +1821,26 @@ export function buildPharmacy3DScene(params: {
         addArchitecturalEdges(bayMesh, 0xb91c1c, 0.28, edgeMaterials, geometriesToDispose);
         unitGroup.add(bayMesh);
 
-        // Schematic regulated red/white cartons on populated shelves
-        if (hasMeds) {
-          const boxCount = Math.min(5, Math.max(2, medCount * 2));
-          const palette = [
-            new THREE.Color('#DC2626'),
-            new THREE.Color('#B91C1C'),
-            new THREE.Color('#F87171'),
-          ];
-          const span = Math.min(innerW - 0.34, boxCount * 0.24);
-          for (let b = 0; b < boxCount; b++) {
-            const bx = -span / 2 + (boxCount === 1 ? 0 : (b / (boxCount - 1)) * span);
-            const propMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: palette[b % palette.length],
-                roughness: 0.36,
-                metalness: 0.05,
-              })
-            );
-            structuralMaterials.push(propMat);
-
-            const wScale = 0.76 + ((b * 19) % 3) * 0.1;
-            const hScale = Math.min(0.75 + ((b * 31) % 4) * 0.1, (bayH * 0.64) / 0.11);
-            const boxH = 0.11 * hScale;
-
-            const boxProp = new THREE.Mesh(boxPropGeo, propMat);
-            boxProp.scale.set(wScale, hScale, 0.88);
-            boxProp.position.set(bx, slotBottomY + boardThickness + boxH / 2, D / 2 - 0.15);
-            boxProp.castShadow = enableShadows;
-            unitGroup.add(boxProp);
-
-            const band = new THREE.Mesh(boxBandGeo, medBandMat);
-            band.scale.set(wScale, Math.min(1, hScale * 0.7), 0.88);
-            band.position.set(bx, slotBottomY + boardThickness + boxH * 0.58, D / 2 - 0.15);
-            unitGroup.add(band);
-          }
-        }
-
         // Discreet shelf number on the left vertical stile (revealed when zoomed in)
         addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.024);
 
         registerCompartment({
           compartmentType: 'shelf',
           compartmentIndex: shelfIdx,
-          hitMesh: bayMesh,
           visualMaterial: bayMat,
           baseColor: baseCol,
           baseOpacity: idleOpacity,
           baseTransparent: true,
           baseDepthWrite: false,
+          hitSize: [innerW + 0.02, shelfSlotH, innerD + 0.09],
+          hitPos: [0, slotCenterY, backThickness / 2 + 0.03],
           frameSize: [innerW + 0.025, shelfSlotH + 0.012, innerD + 0.05],
           framePos: [0, slotCenterY + boardThickness * 0.2, backThickness / 2 + 0.01],
+          slotWidth: innerW - 0.06,
+          slotHeight: bayH,
+          slotDepth: innerD - 0.06,
+          supportTopY: slotBottomY + boardThickness,
+          frontZ: D / 2 - 0.13,
           focusDistance: 2.15,
           hasMeds,
         });
@@ -1947,7 +2026,7 @@ export function buildPharmacy3DScene(params: {
       for (let s = 0; s < shelvesCount; s++) {
         const clayetteIdx = s + 1;
         const key = makeCompartmentKey(unit.id, 'shelf', clayetteIdx);
-        const medCount = medCountsByCompartment[key] ?? 0;
+        const medCount = medsDensityByCompartment[key]?.total ?? 0;
         const hasMeds = medCount > 0;
 
         const rackThickness = 0.02;
@@ -1972,7 +2051,7 @@ export function buildPharmacy3DScene(params: {
         clayetteRim.position.set(0, slotBottomY + rackThickness / 2, D / 2 - 0.03);
         unitGroup.add(clayetteRim);
 
-        // Airy interactive hit bay inside each clayette
+        // Airy interactive highlight bay inside each clayette
         const baseCol = hasMeds
           ? new THREE.Color(0x0ea5e9).lerp(new THREE.Color(isDark ? 0x0f172a : 0xffffff), 0.64)
           : new THREE.Color(isDark ? 0x0c4a6e : 0xe0f2fe);
@@ -1997,57 +2076,26 @@ export function buildPharmacy3DScene(params: {
         bayMesh.position.set(0, slotCenterY + rackThickness * 0.3, backThickness / 2 - 0.01);
         unitGroup.add(bayMesh);
 
-        // Cold-chain schematic boxes/vials on populated clayettes
-        if (hasMeds) {
-          const boxCount = Math.min(5, Math.max(2, medCount * 2 + 1));
-          const palette = [
-            new THREE.Color('#0284C7'),
-            new THREE.Color('#38BDF8'),
-            new THREE.Color('#0369A1'),
-          ];
-          const span = Math.min(innerW - 0.34, boxCount * 0.24);
-          for (let b = 0; b < boxCount; b++) {
-            const bx = -span / 2 + (boxCount === 1 ? 0 : (b / (boxCount - 1)) * span);
-            const propMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: palette[b % palette.length],
-                roughness: 0.34,
-                metalness: 0.06,
-              })
-            );
-            structuralMaterials.push(propMat);
-
-            const wScale = 0.72 + ((b * 17) % 3) * 0.1;
-            const hScale = Math.min(0.7 + ((b * 29) % 4) * 0.11, (bayH * 0.62) / 0.11);
-            const boxH = 0.11 * hScale;
-
-            const boxProp = new THREE.Mesh(boxPropGeo, propMat);
-            boxProp.scale.set(wScale, hScale, 0.84);
-            boxProp.position.set(bx, slotBottomY + rackThickness + boxH / 2, D / 2 - 0.17);
-            boxProp.castShadow = enableShadows;
-            unitGroup.add(boxProp);
-
-            const band = new THREE.Mesh(boxBandGeo, medBandMat);
-            band.scale.set(wScale, Math.min(1, hScale * 0.7), 0.84);
-            band.position.set(bx, slotBottomY + rackThickness + boxH * 0.58, D / 2 - 0.17);
-            unitGroup.add(band);
-          }
-        }
-
         // Discreet clayette number on the left door stile (revealed when zoomed in)
         addSideLevelBadge(clayetteIdx, -W / 2 + 0.038, slotCenterY, D / 2 + 0.042);
 
         registerCompartment({
           compartmentType: 'shelf',
           compartmentIndex: clayetteIdx,
-          hitMesh: bayMesh,
           visualMaterial: bayMat,
           baseColor: baseCol,
           baseOpacity: idleOpacity,
           baseTransparent: true,
           baseDepthWrite: false,
+          hitSize: [innerW + 0.04, shelfSlotH, innerD + 0.1],
+          hitPos: [0, slotCenterY, backThickness / 2 + 0.03],
           frameSize: [innerW + 0.025, shelfSlotH + 0.012, innerD + 0.03],
           framePos: [0, slotCenterY + rackThickness * 0.18, backThickness / 2 - 0.01],
+          slotWidth: innerW - 0.08,
+          slotHeight: bayH,
+          slotDepth: innerD - 0.08,
+          supportTopY: slotBottomY + rackThickness,
+          frontZ: D / 2 - 0.16,
           focusDistance: 2.15,
           hasMeds,
         });
@@ -2252,7 +2300,7 @@ export function buildPharmacy3DScene(params: {
         for (let d = 0; d < unit.drawersCount; d++) {
           const drawerIdx = d + 1;
           const key = makeCompartmentKey(unit.id, 'drawer', drawerIdx);
-          const medCount = medCountsByCompartment[key] ?? 0;
+          const medCount = medsDensityByCompartment[key]?.total ?? 0;
           const hasMeds = medCount > 0;
           const dx = -innerW / 2 + drawerGap + drawerW / 2 + d * (drawerW + drawerGap);
 
@@ -2311,32 +2359,23 @@ export function buildPharmacy3DScene(params: {
           badgeMesh.position.set(dx, drawerY - drawerH * 0.14, D / 2 + 0.02);
           unitGroup.add(badgeMesh);
 
-          // Small colored medication indicator bar on populated bottom drawers
-          if (hasMeds) {
-            const indicatorMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: zoneColor,
-                roughness: 0.35,
-                metalness: 0.08,
-              })
-            );
-            structuralMaterials.push(indicatorMat);
-            const chip = new THREE.Mesh(drawerMedChipGeo, indicatorMat);
-            chip.position.set(dx + drawerW * 0.28, drawerY + drawerH * 0.24, D / 2 + 0.02);
-            unitGroup.add(chip);
-          }
-
           registerCompartment({
             compartmentType: 'drawer',
             compartmentIndex: drawerIdx,
-            hitMesh: drawerMesh,
             visualMaterial: drawerMat,
             baseColor: baseCol,
             baseOpacity: 1.0,
             baseTransparent: false,
             baseDepthWrite: true,
+            hitSize: [drawerW + drawerGap * 0.9, drawersSectionH, innerD + 0.1],
+            hitPos: [dx, drawerY, backThickness / 2 + 0.04],
             frameSize: [drawerW + 0.036, drawerH + 0.036, innerD + 0.04],
             framePos: [dx, drawerY, backThickness / 2 + 0.014],
+            slotWidth: drawerW,
+            slotHeight: drawerH,
+            slotDepth: innerD,
+            supportTopY: drawerY + drawerH * 0.24,
+            frontZ: D / 2 + 0.022,
             focusDistance: 1.75,
             hasMeds,
           });
@@ -2404,52 +2443,10 @@ export function buildPharmacy3DScene(params: {
           }
         }
 
-        // Helper to place schematic colored medication cartons on any populated shelf
-        const addMedicationCartonsOnShelf = (
-          medCount: number,
-          supportTopY: number,
-          bayH: number
-        ) => {
-          const boxCount = Math.min(6, Math.max(2, medCount * 2 + 1));
-          const palette = [
-            zoneColor.clone(),
-            zoneColor.clone().lerp(new THREE.Color(0xffffff), 0.28),
-            zoneColor.clone().lerp(new THREE.Color(0x0f172a), 0.18),
-          ];
-          const span = Math.min(innerW - 0.36, boxCount * 0.24);
-          for (let b = 0; b < boxCount; b++) {
-            const bx = -span / 2 + (boxCount === 1 ? 0 : (b / (boxCount - 1)) * span);
-            const propMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: palette[b % palette.length],
-                roughness: 0.38,
-                metalness: 0.05,
-              })
-            );
-            structuralMaterials.push(propMat);
-
-            const wScale = 0.76 + ((b * 23) % 4) * 0.1;
-            const hScale = Math.min(0.72 + ((b * 37) % 5) * 0.12, (bayH * 0.68) / 0.11);
-            const boxH = 0.11 * hScale;
-
-            const boxProp = new THREE.Mesh(boxPropGeo, propMat);
-            boxProp.scale.set(wScale, hScale, 0.88);
-            boxProp.position.set(bx, supportTopY + boxH / 2, D / 2 - 0.13);
-            boxProp.castShadow = enableShadows;
-            unitGroup.add(boxProp);
-
-            // Crisp white pharmacy label stripe around middle of each carton
-            const band = new THREE.Mesh(boxBandGeo, medBandMat);
-            band.scale.set(wScale, Math.min(1, hScale * 0.7), 0.88);
-            band.position.set(bx, supportTopY + boxH * 0.58, D / 2 - 0.13);
-            unitGroup.add(band);
-          }
-        };
-
         for (let s = 0; s < shelvesCount; s++) {
           const shelfIdx = s + 1;
           const key = makeCompartmentKey(unit.id, 'shelf', shelfIdx);
-          const medCount = medCountsByCompartment[key] ?? 0;
+          const medCount = medsDensityByCompartment[key]?.total ?? 0;
           const hasMeds = medCount > 0;
 
           if (isGlassShelfCab) {
@@ -2485,7 +2482,7 @@ export function buildPharmacy3DScene(params: {
               unitGroup.add(glassRim);
             }
 
-            // Airy interactive hit bay volume (transparent when idle so glass shelves stay crystal clear)
+            // Airy interactive highlight bay volume (transparent when idle so glass shelves stay crystal clear)
             const idleCol = hasMeds
               ? zoneColor.clone().lerp(new THREE.Color(isDark ? 0x1e293b : 0xffffff), 0.68)
               : new THREE.Color(isDark ? 0x334155 : 0xe0f2fe);
@@ -2513,11 +2510,6 @@ export function buildPharmacy3DScene(params: {
             bayMesh.position.set(0, bayCenterY, backThickness / 2 + 0.01);
             unitGroup.add(bayMesh);
 
-            if (hasMeds) {
-              const supportTopY = slotBottomY + (isBasePlateau ? 0.002 : glassThickness);
-              addMedicationCartonsOnShelf(medCount, supportTopY, bayH);
-            }
-
             // Discreet shelf level number on both outer stiles (revealed when zoomed in)
             addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.014);
             addSideLevelBadge(shelfIdx, W / 2 - sideThickness / 2, slotCenterY, D / 2 + 0.014);
@@ -2525,14 +2517,21 @@ export function buildPharmacy3DScene(params: {
             registerCompartment({
               compartmentType: 'shelf',
               compartmentIndex: shelfIdx,
-              hitMesh: bayMesh,
               visualMaterial: bayMat,
               baseColor: idleCol,
               baseOpacity: idleOpacity,
               baseTransparent: true,
               baseDepthWrite: false,
+              // Full useful compartment hitbox (covers glass board + entire open box space + slight front lip)
+              hitSize: [innerW + 0.02, shelfSlotH, innerD + 0.1],
+              hitPos: [0, slotCenterY, backThickness / 2 + 0.04],
               frameSize: [innerW + 0.025, shelfSlotH + 0.01, innerD + 0.05],
               framePos: [0, slotCenterY, backThickness / 2 + 0.01],
+              slotWidth: innerW - 0.06,
+              slotHeight: bayH,
+              slotDepth: innerD - 0.06,
+              supportTopY: slotBottomY + (isBasePlateau ? 0.002 : glassThickness),
+              frontZ: D / 2 - 0.13,
               focusDistance: unit.type === 'parapharmacy' ? 2.15 : 1.85,
               hasMeds,
             });
@@ -2593,10 +2592,6 @@ export function buildPharmacy3DScene(params: {
             addArchitecturalEdges(bayMesh, edgeColorHex, 0.3, edgeMaterials, geometriesToDispose);
             unitGroup.add(bayMesh);
 
-            if (hasMeds) {
-              addMedicationCartonsOnShelf(medCount, slotBottomY + boardThickness, bayH);
-            }
-
             // Discreet shelf level number on both outer vertical stiles (revealed when zoomed in)
             addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.014);
             addSideLevelBadge(shelfIdx, W / 2 - sideThickness / 2, slotCenterY, D / 2 + 0.014);
@@ -2604,14 +2599,20 @@ export function buildPharmacy3DScene(params: {
             registerCompartment({
               compartmentType: 'shelf',
               compartmentIndex: shelfIdx,
-              hitMesh: bayMesh,
               visualMaterial: bayMat,
               baseColor: baseCol,
               baseOpacity: idleOpacity,
               baseTransparent: true,
               baseDepthWrite: false,
+              hitSize: [innerW + 0.02, shelfSlotH, innerD + 0.1],
+              hitPos: [0, slotCenterY, backThickness / 2 + 0.04],
               frameSize: [innerW + 0.025, shelfSlotH + 0.012, innerD + 0.05],
               framePos: [0, slotCenterY + boardThickness * 0.2, backThickness / 2 + 0.01],
+              slotWidth: innerW - 0.06,
+              slotHeight: bayH,
+              slotDepth: innerD - 0.06,
+              supportTopY: slotBottomY + boardThickness,
+              frontZ: D / 2 - 0.13,
               focusDistance: 1.9,
               hasMeds,
             });
@@ -2620,20 +2621,324 @@ export function buildPharmacy3DScene(params: {
       }
     }
 
+    // Compute world bounding box of the furniture unit for fast smart-camera occlusion checks
+    const absCos = Math.abs(Math.cos(unit.rotationY));
+    const absSin = Math.abs(Math.sin(unit.rotationY));
+    const halfWorldX = (W * absCos + D * absSin) * 0.5;
+    const halfWorldZ = (W * absSin + D * absCos) * 0.5;
+    const worldBox = new THREE.Box3(
+      new THREE.Vector3(
+        unit.position.x - halfWorldX,
+        unit.position.y,
+        unit.position.z - halfWorldZ
+      ),
+      new THREE.Vector3(
+        unit.position.x + halfWorldX,
+        unit.position.y + H,
+        unit.position.z + halfWorldZ
+      )
+    );
+
+    // Record native opacity/transparent/depthWrite on structuralMaterials so glass panes restore accurately
+    for (const mat of structuralMaterials) {
+      if (mat.userData.origOpacity === undefined) {
+        mat.userData.origOpacity = mat.opacity;
+        mat.userData.origTransparent = mat.transparent;
+        mat.userData.origDepthWrite = mat.depthWrite;
+      }
+    }
+
     root.add(unitGroup);
+    unitGroup.updateMatrixWorld(true);
     unitsById.set(unit.id, {
       unitId: unit.id,
       aisle: unit.aisle,
       group: unitGroup,
       worldCenter: new THREE.Vector3(unit.position.x, unit.dimensions.height * 0.5, unit.position.z),
+      worldBox,
+      rotationY: unit.rotationY,
       structuralMaterials,
       edgeMaterials,
       contactShadowMaterial: contactShadowMat,
       levelBadgeMaterials,
       levelBadgeGroup: levelBadgeMaterials.length > 0 ? levelBadgeGroup : null,
       compartments,
+      currentOpacity: 1,
+      targetOpacity: 1,
+      isCameraOccluded: false,
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // 3. Single InstancedMesh Medication Carton Populator (1 draw call, 1000+ meds)
+  // ---------------------------------------------------------------------------
+  let lastHiddenKey = '';
+
+  const updateMedicationBoxes = (
+    densityByCompartment: Record<string, CompartmentMedDensity>
+  ) => {
+    // First pass: calculate total desired boxes across all compartments so 1000+ meds
+    // scale cleanly inside MAX_MED_BOX_INSTANCES without truncating any shelf.
+    const shelfPlans: Array<{
+      comp: BuiltCompartment;
+      unit: BuiltFurnitureUnit;
+      counts: [number, number, number]; // [gauche, milieu, droite]
+    }> = [];
+    const drawerPlans: Array<{
+      comp: BuiltCompartment;
+      unit: BuiltFurnitureUnit;
+      chipCount: number;
+    }> = [];
+
+    let totalDesired = 0;
+
+    for (const comp of compartmentsByKey.values()) {
+      const unit = unitsById.get(comp.unitId);
+      if (!unit) continue;
+      const density = densityByCompartment[comp.key];
+      const total = density?.total ?? 0;
+      const hasMeds = total > 0;
+
+      // Keep compartment idle tint in sync when meds are added/moved live
+      if (comp.hasMeds !== hasMeds) {
+        comp.hasMeds = hasMeds;
+        if (comp.compartmentType === 'shelf') {
+          const isGlass =
+            comp.unitType === 'parapharmacy' || comp.unitType === 'back_block';
+          const isFridge = comp.unitType === 'fridge';
+          const isTableaux = comp.unitType === 'tableaux_cabinet';
+          if (isFridge) {
+            comp.baseColor.copy(
+              hasMeds
+                ? new THREE.Color(0x0ea5e9).lerp(
+                    new THREE.Color(isDark ? 0x0f172a : 0xffffff),
+                    0.64
+                  )
+                : new THREE.Color(isDark ? 0x0c4a6e : 0xe0f2fe)
+            );
+            comp.baseOpacity = hasMeds ? (isDark ? 0.28 : 0.18) : 0.07;
+          } else if (isTableaux) {
+            comp.baseColor.copy(
+              hasMeds
+                ? new THREE.Color(0xdc2626).lerp(
+                    new THREE.Color(isDark ? 0x1e293b : 0xffffff),
+                    0.74
+                  )
+                : new THREE.Color(isDark ? 0x261d24 : 0xfef2f2)
+            );
+            comp.baseOpacity = hasMeds ? 0.34 : 0.14;
+          } else if (isGlass) {
+            comp.baseColor.copy(
+              hasMeds
+                ? new THREE.Color(comp.zoneColorHex).lerp(
+                    new THREE.Color(isDark ? 0x1e293b : 0xffffff),
+                    0.68
+                  )
+                : new THREE.Color(isDark ? 0x334155 : 0xe0f2fe)
+            );
+            comp.baseOpacity = hasMeds ? (isDark ? 0.22 : 0.14) : 0.04;
+          } else {
+            comp.baseColor.copy(
+              hasMeds
+                ? new THREE.Color(comp.zoneColorHex).lerp(
+                    new THREE.Color(isDark ? 0x1e293b : 0xffffff),
+                    0.72
+                  )
+                : new THREE.Color(isDark ? 0x1e293b : 0xf1f5f9)
+            );
+            comp.baseOpacity = hasMeds ? 0.34 : 0.14;
+          }
+          comp.visualMaterial.color.copy(comp.baseColor);
+          comp.visualMaterial.opacity = comp.baseOpacity;
+        } else {
+          const nextHex = hasMeds
+            ? isDark
+              ? 0x558b2f
+              : 0x7cb342
+            : isDark
+            ? 0x689f38
+            : 0x8bc34a;
+          comp.baseColor.setHex(nextHex);
+          comp.visualMaterial.color.copy(comp.baseColor);
+        }
+      }
+
+      if (!hasMeds) continue;
+
+      if (comp.compartmentType === 'shelf') {
+        const thirdWidth = Math.max(0.28, comp.slotWidth / 3 - 0.06);
+        const maxPerRowPerThird = Math.max(2, Math.floor(thirdWidth / 0.135));
+        const maxPerThird = maxPerRowPerThird * 2; // front + back row for dense shelves (30–80 meds)
+
+        const rawCounts: [number, number, number] = [
+          density.gauche,
+          density.milieu,
+          density.droite,
+        ];
+        // Map real medication count in each section to visible box count (min 2 boxes if >= 1 med)
+        const planned: [number, number, number] = [
+          rawCounts[0] > 0 ? Math.min(maxPerThird, Math.max(2, Math.round(rawCounts[0] * 1.15))) : 0,
+          rawCounts[1] > 0 ? Math.min(maxPerThird, Math.max(2, Math.round(rawCounts[1] * 1.15))) : 0,
+          rawCounts[2] > 0 ? Math.min(maxPerThird, Math.max(2, Math.round(rawCounts[2] * 1.15))) : 0,
+        ];
+        totalDesired += planned[0] + planned[1] + planned[2];
+        shelfPlans.push({ comp, unit, counts: planned });
+      } else {
+        const chipCount = comp.compartmentType === 'unit' ? Math.min(3, total) : 1;
+        totalDesired += chipCount;
+        drawerPlans.push({ comp, unit, chipCount });
+      }
+    }
+
+    const scaleRatio =
+      totalDesired > MAX_MED_BOX_INSTANCES
+        ? MAX_MED_BOX_INSTANCES / totalDesired
+        : 1;
+
+    let idx = 0;
+    const sections: Array<'gauche' | 'milieu' | 'droite'> = ['gauche', 'milieu', 'droite'];
+
+    // Write shelf cartons
+    for (const plan of shelfPlans) {
+      const { comp, unit, counts } = plan;
+      const unitGroup = unit.group;
+      scratchBaseZoneCol.set(comp.zoneColorHex);
+      const thirdSpan = comp.slotWidth / 3;
+      const usableThirdW = Math.max(0.24, thirdSpan - 0.08);
+      const maxFrontRow = Math.max(2, Math.floor(usableThirdW / 0.135));
+      const maxBoxH = Math.max(0.065, comp.slotHeight * 0.66);
+
+      for (let sIdx = 0; sIdx < 3; sIdx++) {
+        const rawTarget = counts[sIdx];
+        if (rawTarget <= 0) continue;
+        const boxCount = Math.max(1, Math.floor(rawTarget * scaleRatio));
+        const sectionKey = sections[sIdx];
+        const sectionCenterX = comp.slotWidth * getShelfSectionOffsetRatio(sectionKey);
+
+        for (let b = 0; b < boxCount && idx < MAX_MED_BOX_INSTANCES; b++) {
+          const row = b < maxFrontRow ? 0 : 1;
+          const colInRow = row === 0 ? b : b - maxFrontRow;
+          const countInThisRow =
+            row === 0
+              ? Math.min(boxCount, maxFrontRow)
+              : Math.min(boxCount - maxFrontRow, maxFrontRow);
+
+          const hash = (comp.compartmentIndex * 31 + sIdx * 17 + b * 23) % 100;
+          const boxW = Math.min(
+            usableThirdW / Math.max(1, countInThisRow) - 0.012,
+            0.105 + (hash % 4) * 0.014
+          );
+          const clampedBoxW = Math.max(0.068, boxW);
+          const boxH = Math.min(maxBoxH, 0.078 + ((hash * 7) % 5) * 0.015);
+          const boxD = Math.min(comp.slotDepth * 0.36, 0.092 + (hash % 3) * 0.012);
+
+          const rowSpan = Math.min(
+            usableThirdW - clampedBoxW,
+            Math.max(0, (countInThisRow - 1) * (clampedBoxW + 0.028))
+          );
+          const localX =
+            sectionCenterX +
+            (countInThisRow <= 1
+              ? 0
+              : -rowSpan / 2 + (colInRow / (countInThisRow - 1)) * rowSpan);
+          const localY = comp.supportTopY + boxH / 2 + 0.002;
+          const localZ =
+            row === 0
+              ? comp.frontZ + ((hash % 3) - 1) * 0.012
+              : comp.frontZ - Math.min(0.14, comp.slotDepth * 0.38);
+
+          scratchLocalPos.set(localX, localY, localZ);
+          scratchWorldPos.copy(scratchLocalPos).applyMatrix4(unitGroup.matrixWorld);
+
+          scratchDummy.position.copy(scratchWorldPos);
+          scratchDummy.rotation.set(0, unit.rotationY + ((hash % 5) - 2) * 0.035, 0);
+          scratchDummy.scale.set(clampedBoxW, boxH, boxD);
+          scratchDummy.updateMatrix();
+
+          medBoxesMesh.setMatrixAt(idx, scratchDummy.matrix);
+          scratchDummy.matrix.toArray(instanceBaseMatrices, idx * 16);
+          instanceUnitIds[idx] = unit.unitId;
+
+          // Subtle 3-tone variation coherently derived from the unit's zone color
+          const tone = (b + sIdx) % 3;
+          scratchColor.copy(scratchBaseZoneCol);
+          if (tone === 1) {
+            scratchColor.lerp(scratchWhite, 0.28);
+          } else if (tone === 2) {
+            scratchColor.lerp(scratchSlate, 0.18);
+          }
+          medBoxesMesh.setColorAt(idx, scratchColor);
+          idx += 1;
+        }
+      }
+    }
+
+    // Write sleek drawer indicator cartons flush on drawer faces inside the SAME InstancedMesh
+    for (const plan of drawerPlans) {
+      const { comp, unit, chipCount } = plan;
+      const unitGroup = unit.group;
+      scratchBaseZoneCol.set(
+        comp.compartmentType === 'unit' ? '#047857' : comp.zoneColorHex
+      );
+
+      for (let c = 0; c < chipCount && idx < MAX_MED_BOX_INSTANCES; c++) {
+        const localX =
+          comp.compartmentType === 'unit'
+            ? comp.localCenter.x + comp.slotWidth * 0.28 - c * 0.09
+            : comp.localCenter.x + comp.slotWidth * 0.28;
+        const localY =
+          comp.compartmentType === 'unit'
+            ? comp.supportTopY
+            : comp.supportTopY;
+        const localZ = comp.frontZ;
+
+        scratchLocalPos.set(localX, localY, localZ);
+        scratchWorldPos.copy(scratchLocalPos).applyMatrix4(unitGroup.matrixWorld);
+
+        scratchDummy.position.copy(scratchWorldPos);
+        scratchDummy.rotation.set(0, unit.rotationY, 0);
+        scratchDummy.scale.set(0.075, 0.042, 0.016);
+        scratchDummy.updateMatrix();
+
+        medBoxesMesh.setMatrixAt(idx, scratchDummy.matrix);
+        scratchDummy.matrix.toArray(instanceBaseMatrices, idx * 16);
+        instanceUnitIds[idx] = unit.unitId;
+        medBoxesMesh.setColorAt(idx, scratchBaseZoneCol);
+        idx += 1;
+      }
+    }
+
+    activeInstanceCount = idx;
+    lastHiddenKey = '';
+    medBoxesMesh.count = activeInstanceCount;
+    medBoxesMesh.instanceMatrix.needsUpdate = true;
+    if (medBoxesMesh.instanceColor) {
+      medBoxesMesh.instanceColor.needsUpdate = true;
+    }
+  };
+
+  const syncInstancedBoxVisibility = (hiddenUnitIds: Set<string> | null) => {
+    const nextKey =
+      !hiddenUnitIds || hiddenUnitIds.size === 0
+        ? ''
+        : Array.from(hiddenUnitIds).sort().join(',');
+    if (nextKey === lastHiddenKey) return;
+    lastHiddenKey = nextKey;
+
+    for (let i = 0; i < activeInstanceCount; i++) {
+      const uid = instanceUnitIds[i];
+      if (hiddenUnitIds && hiddenUnitIds.has(uid)) {
+        medBoxesMesh.setMatrixAt(i, scratchZeroMat4);
+      } else {
+        scratchMat4.fromArray(instanceBaseMatrices, i * 16);
+        medBoxesMesh.setMatrixAt(i, scratchMat4);
+      }
+    }
+    medBoxesMesh.instanceMatrix.needsUpdate = true;
+  };
+
+  // Populate initial cartons in 1 single draw call
+  updateMedicationBoxes(medsDensityByCompartment);
 
   const dispose = () => {
     for (const g of geometriesToDispose) g.dispose();
@@ -2647,6 +2952,9 @@ export function buildPharmacy3DScene(params: {
     compartmentsByKey,
     interactables,
     smartWalls,
+    medBoxesMesh,
+    updateMedicationBoxes,
+    syncInstancedBoxVisibility,
     dispose,
   };
 }
@@ -2883,7 +3191,8 @@ function buildFloorRibbonGeometry(
 
 /**
  * Builds the animated emerald/cyan floor guidance path from the Comptoir to the target cabinet,
- * plus a crisp floating Sprite badge anchored directly over the exact target shelf/drawer.
+ * an optional section-exact pulsing 3D shelf marker (Gauche / Milieu / Droite),
+ * plus a crisp floating Sprite badge anchored directly over that exact third/drawer.
  */
 export function buildGuidancePathVisuals(params: {
   waypoints: Vector3Tuple[];
@@ -2894,6 +3203,11 @@ export function buildGuidancePathVisuals(params: {
   accentColor: string;
   isDark: boolean;
   maxAnisotropy: number;
+  sectionHighlight?: {
+    center: Vector3Tuple;
+    size: Vector3Tuple;
+    rotationY: number;
+  };
 }): GuidancePathVisuals {
   const {
     waypoints,
@@ -2904,6 +3218,7 @@ export function buildGuidancePathVisuals(params: {
     accentColor,
     isDark,
     maxAnisotropy,
+    sectionHighlight,
   } = params;
 
   const group = new THREE.Group();
@@ -2914,6 +3229,10 @@ export function buildGuidancePathVisuals(params: {
   let chevronTex: THREE.CanvasTexture | null = null;
   let endRingMesh: THREE.Mesh | null = null;
   let endRingMat: THREE.MeshBasicMaterial | null = null;
+  let sectionGroup: THREE.Group | null = null;
+  let sectionWireMat: THREE.LineBasicMaterial | null = null;
+  let sectionFillMat: THREE.MeshBasicMaterial | null = null;
+  let sectionBarMat: THREE.MeshBasicMaterial | null = null;
 
   if (waypoints.length >= 2) {
     const smoothPts = smoothFloorWaypoints(waypoints);
@@ -2989,7 +3308,63 @@ export function buildGuidancePathVisuals(params: {
     group.add(endRingMesh);
   }
 
-  // Floating 3D Sprite Label directly in front & slightly above the exact compartment
+  // Section-exact pulsing 3D marker on the Gauche / Milieu / Droite third of the shelf
+  if (sectionHighlight) {
+    sectionGroup = new THREE.Group();
+    sectionGroup.position.set(
+      sectionHighlight.center.x,
+      sectionHighlight.center.y,
+      sectionHighlight.center.z
+    );
+    sectionGroup.rotation.y = sectionHighlight.rotationY;
+
+    const { x: sw, y: sh, z: sd } = sectionHighlight.size;
+    const secBoxGeo = new THREE.BoxGeometry(sw, sh, sd);
+    const secEdgesGeo = new THREE.EdgesGeometry(secBoxGeo);
+    geometries.push(secBoxGeo, secEdgesGeo);
+
+    sectionFillMat = new THREE.MeshBasicMaterial({
+      color: 0x06b6d4,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    materials.push(sectionFillMat);
+    const fillMesh = new THREE.Mesh(secBoxGeo, sectionFillMat);
+    fillMesh.renderOrder = 9;
+    sectionGroup.add(fillMesh);
+
+    sectionWireMat = new THREE.LineBasicMaterial({
+      color: 0x34d399,
+      transparent: true,
+      opacity: 0.96,
+      depthTest: false,
+    });
+    materials.push(sectionWireMat);
+    const wireMesh = new THREE.LineSegments(secEdgesGeo, sectionWireMat);
+    wireMesh.renderOrder = 10;
+    sectionGroup.add(wireMesh);
+
+    // Bright luminous bar along the front lip of the exact shelf third
+    const barGeo = new THREE.BoxGeometry(sw + 0.02, 0.028, 0.032);
+    geometries.push(barGeo);
+    sectionBarMat = new THREE.MeshBasicMaterial({
+      color: 0x10b981,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    materials.push(sectionBarMat);
+    const barMesh = new THREE.Mesh(barGeo, sectionBarMat);
+    barMesh.position.set(0, -sh / 2 + 0.014, sd / 2 + 0.018);
+    barMesh.renderOrder = 11;
+    sectionGroup.add(barMesh);
+
+    group.add(sectionGroup);
+  }
+
+  // Floating 3D Sprite Label directly in front & slightly above the exact section/compartment
   const labelTex = createFloatingLabelTexture({
     title: labelTitle,
     subtitle: labelSubtitle,
@@ -3027,6 +3402,14 @@ export function buildGuidancePathVisuals(params: {
       const s = 0.92 + wave * 0.24;
       endRingMesh.scale.set(s, s, 1);
       endRingMat.opacity = 0.55 + wave * 0.4;
+    }
+    if (sectionGroup && sectionFillMat && sectionWireMat && sectionBarMat) {
+      const pulse = 0.5 + 0.5 * Math.sin(elapsedSec * 5.0);
+      sectionFillMat.opacity = 0.16 + pulse * 0.2;
+      sectionWireMat.opacity = 0.72 + pulse * 0.28;
+      sectionBarMat.opacity = 0.75 + pulse * 0.25;
+      const scaleBreath = 1 + pulse * 0.025;
+      sectionGroup.scale.set(scaleBreath, scaleBreath, scaleBreath);
     }
     sprite.position.y = baseLabelY + Math.sin(elapsedSec * 2.8) * 0.024;
   };

@@ -25,6 +25,8 @@ export type StatutOrdonnance =
   | 'Ordonnance / Tableau A'
   | 'Conseil / Libre';
 
+export type ShelfSection = 'gauche' | 'milieu' | 'droite';
+
 export interface Medication {
   id: string;
   nomCommercial: string;
@@ -38,6 +40,7 @@ export interface Medication {
   furniture3dId?: string;
   compartmentType?: 'unit' | 'shelf' | 'drawer';
   compartmentIndex?: number;
+  sectionEtagere?: ShelfSection;
   regleParticuliere?: string;
   momentPrise: MomentPrise;
   frigo: boolean;
