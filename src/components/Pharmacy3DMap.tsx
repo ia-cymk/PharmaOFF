@@ -18,9 +18,13 @@ import {
   Edit3,
   Eye,
   EyeOff,
+  Footprints,
   Layers,
+  Maximize2,
+  Minimize2,
   Minus,
   Navigation,
+  Orbit,
   Plus,
   RotateCcw,
   Search,
@@ -105,6 +109,17 @@ const _scratchToWall = new THREE.Vector3();
 const _scratchWallRay = new THREE.Ray();
 const _pharmacyInteriorCenter = new THREE.Vector3(-1.1, 1.0, -0.3);
 
+const ORBIT_FOV = 42;
+const WALK_FOV = 62;
+const WALK_EYE_HEIGHT = 1.6;
+const WALK_PLAYER_RADIUS = 0.2;
+const WALK_MAX_PITCH = THREE.MathUtils.degToRad(65);
+const WALK_SPEED = 2.65;
+const WALK_LOOK_SENSITIVITY = 0.0046;
+const WALK_GLIDE_MS = 480;
+const JOYSTICK_MAX_RADIUS_PX = 36;
+const JOYSTICK_DEADZONE = 0.08;
+
 const CAMERA_MIN_DISTANCE = 0.55;
 const CAMERA_MAX_DISTANCE = 24.0;
 const CAMERA_GLIDE_MS = 450;
@@ -121,6 +136,50 @@ const TARGET_BOUNDS = {
   maxZ: 5.2,
 } as const;
 
+const WALK_FLOOR_BOUNDS = {
+  minX: -6.62,
+  maxX: 4.1,
+  minZ: -5.48,
+  maxZ: 5.45,
+} as const;
+
+export type NavigationMode = 'orbit' | 'walk';
+
+interface WalkPose {
+  x: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+}
+
+interface WalkTransitionState {
+  startX: number;
+  endX: number;
+  startZ: number;
+  endZ: number;
+  startYaw: number;
+  endYaw: number;
+  startPitch: number;
+  endPitch: number;
+  startTime: number | null;
+  durationMs: number;
+}
+
+interface Collider2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+// Behind the counter, facing straight toward the central "Entrée arrière" passage
+const WALK_START_POSE: WalkPose = {
+  x: 0.0,
+  z: 2.65,
+  yaw: 0,
+  pitch: -0.05,
+};
+
 interface CameraTransitionState {
   startPos: THREE.Vector3;
   endPos: THREE.Vector3;
@@ -128,6 +187,265 @@ interface CameraTransitionState {
   endTarget: THREE.Vector3;
   startTime: number | null;
   durationMs: number;
+}
+
+function normalizeAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a <= -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function lerpAngle(start: number, end: number, t: number): number {
+  return start + normalizeAngle(end - start) * t;
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"]'));
+}
+
+/**
+ * Automatically extracts 2D (X/Z) collision boxes from all pharmacy furniture units,
+ * exterior/partition walls, and Entrée arrière doorway jambs.
+ */
+function buildWalkColliders(
+  layout: Pharmacy3DLayoutConfig,
+  built: BuiltPharmacyScene | null
+): Collider2D[] {
+  const colliders: Collider2D[] = [];
+
+  for (const unit of layout.units) {
+    const cos = Math.abs(Math.cos(unit.rotationY));
+    const sin = Math.abs(Math.sin(unit.rotationY));
+    const halfX = (unit.dimensions.width * cos + unit.dimensions.depth * sin) / 2;
+    const halfZ = (unit.dimensions.width * sin + unit.dimensions.depth * cos) / 2;
+    colliders.push({
+      minX: unit.position.x - halfX,
+      maxX: unit.position.x + halfX,
+      minZ: unit.position.z - halfZ,
+      maxZ: unit.position.z + halfZ,
+    });
+  }
+
+  // Exact wall boxes from smartWalls (removing the 0.08 line-of-sight expansion padding)
+  if (built) {
+    for (const wall of built.smartWalls) {
+      const minX = wall.worldBox.min.x + 0.08;
+      const maxX = wall.worldBox.max.x - 0.08;
+      const minZ = wall.worldBox.min.z + 0.08;
+      const maxZ = wall.worldBox.max.z - 0.08;
+      if (maxX > minX && maxZ > minZ) {
+        colliders.push({ minX, maxX, minZ, maxZ });
+      }
+    }
+  }
+
+  // Central "Entrée arrière" portal jambs (leaving the 1.76m central doorway completely free)
+  colliders.push(
+    { minX: -1.02, maxX: -0.88, minZ: 1.07, maxZ: 1.73 },
+    { minX: 0.88, maxX: 1.02, minZ: 1.07, maxZ: 1.73 }
+  );
+
+  return colliders;
+}
+
+/**
+ * Resolves circle-vs-AABB penetration over 3 passes so the player smoothly slides
+ * along furniture edges and corners without clipping or snagging.
+ */
+function pushOutCircleAABB(
+  x: number,
+  z: number,
+  radius: number,
+  colliders: Collider2D[]
+): { x: number; z: number } {
+  let px = THREE.MathUtils.clamp(
+    x,
+    WALK_FLOOR_BOUNDS.minX + radius,
+    WALK_FLOOR_BOUNDS.maxX - radius
+  );
+  let pz = THREE.MathUtils.clamp(
+    z,
+    WALK_FLOOR_BOUNDS.minZ + radius,
+    WALK_FLOOR_BOUNDS.maxZ - radius
+  );
+
+  const rSq = radius * radius;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let i = 0; i < colliders.length; i++) {
+      const box = colliders[i];
+      const closestX = Math.max(box.minX, Math.min(px, box.maxX));
+      const closestZ = Math.max(box.minZ, Math.min(pz, box.maxZ));
+      const dx = px - closestX;
+      const dz = pz - closestZ;
+      const distSq = dx * dx + dz * dz;
+
+      if (distSq < rSq) {
+        if (distSq > 1e-8) {
+          const dist = Math.sqrt(distSq);
+          const overlap = radius - dist;
+          px += (dx / dist) * overlap;
+          pz += (dz / dist) * overlap;
+        } else {
+          const penLeft = px - box.minX;
+          const penRight = box.maxX - px;
+          const penBack = pz - box.minZ;
+          const penFront = box.maxZ - pz;
+          const minPen = Math.min(penLeft, penRight, penBack, penFront);
+          if (minPen === penLeft) px = box.minX - radius;
+          else if (minPen === penRight) px = box.maxX + radius;
+          else if (minPen === penBack) pz = box.minZ - radius;
+          else pz = box.maxZ + radius;
+        }
+      }
+    }
+
+    px = THREE.MathUtils.clamp(
+      px,
+      WALK_FLOOR_BOUNDS.minX + radius,
+      WALK_FLOOR_BOUNDS.maxX - radius
+    );
+    pz = THREE.MathUtils.clamp(
+      pz,
+      WALK_FLOOR_BOUNDS.minZ + radius,
+      WALK_FLOOR_BOUNDS.maxZ - radius
+    );
+  }
+
+  return { x: px, z: pz };
+}
+
+function resolveWalkStep(
+  curX: number,
+  curZ: number,
+  moveX: number,
+  moveZ: number,
+  radius: number,
+  colliders: Collider2D[]
+): { x: number; z: number } {
+  const stepLen = Math.hypot(moveX, moveZ);
+  const steps = stepLen > radius * 0.55 ? Math.ceil(stepLen / (radius * 0.55)) : 1;
+  let px = curX;
+  let pz = curZ;
+  const sx = moveX / steps;
+  const sz = moveZ / steps;
+  for (let s = 0; s < steps; s++) {
+    const next = pushOutCircleAABB(px + sx, pz + sz, radius, colliders);
+    px = next.x;
+    pz = next.z;
+  }
+  return { x: px, z: pz };
+}
+
+function computeWalkPoseLookingAt(
+  standX: number,
+  standZ: number,
+  targetX: number,
+  targetY: number,
+  targetZ: number,
+  colliders: Collider2D[]
+): WalkPose {
+  const safe = pushOutCircleAABB(standX, standZ, WALK_PLAYER_RADIUS, colliders);
+  const dx = targetX - safe.x;
+  const dy = targetY - WALK_EYE_HEIGHT;
+  const dz = targetZ - safe.z;
+  const horizDist = Math.max(0.1, Math.hypot(dx, dz));
+  return {
+    x: safe.x,
+    z: safe.z,
+    yaw: normalizeAngle(Math.atan2(-dx, -dz)),
+    pitch: THREE.MathUtils.clamp(Math.atan2(dy, horizDist), -WALK_MAX_PITCH, WALK_MAX_PITCH),
+  };
+}
+
+function computeWalkPoseForPreset(
+  presetId: CameraPresetId,
+  colliders: Collider2D[]
+): WalkPose {
+  switch (presetId) {
+    case 'comptoir':
+      return computeWalkPoseLookingAt(0.45, 2.38, 0.59, 0.88, 3.85, colliders);
+    case 'parapharmacie':
+      return computeWalkPoseLookingAt(-3.65, 3.1, -5.35, 1.32, 3.1, colliders);
+    case 'allee-1':
+      return computeWalkPoseLookingAt(-3.0, -0.55, -3.0, 1.44, -3.4, colliders);
+    case 'allee-2':
+      return computeWalkPoseLookingAt(0.0, -0.55, 0.0, 1.44, -3.4, colliders);
+    case 'allee-3':
+      return computeWalkPoseLookingAt(3.15, -2.25, 1.8, 1.4, -3.15, colliders);
+    case 'tableaux-frigo':
+      return computeWalkPoseLookingAt(-5.05, -2.55, -6.14, 1.36, -3.05, colliders);
+    default: {
+      const safe = pushOutCircleAABB(
+        WALK_START_POSE.x,
+        WALK_START_POSE.z,
+        WALK_PLAYER_RADIUS,
+        colliders
+      );
+      return { ...WALK_START_POSE, x: safe.x, z: safe.z };
+    }
+  }
+}
+
+function computeWalkPoseForCompartment(
+  unit: Furniture3DUnit,
+  comp: BuiltCompartment | undefined,
+  unitGroup: THREE.Group | undefined,
+  colliders: Collider2D[]
+): WalkPose {
+  let tx = unit.position.x;
+  let ty = unit.dimensions.height * 0.55;
+  let tz = unit.position.z;
+
+  if (comp && unitGroup) {
+    unitGroup.updateMatrixWorld(true);
+    _scratchWorldCenter.copy(comp.localCenter).applyMatrix4(unitGroup.matrixWorld);
+    tx = _scratchWorldCenter.x;
+    ty = _scratchWorldCenter.y;
+    tz = _scratchWorldCenter.z;
+  }
+
+  let standX = tx;
+  let standZ = tz;
+
+  if (unit.type === 'counter') {
+    // Pharmacist standing behind the counter facing the 3rd green drawer bay
+    standX = THREE.MathUtils.clamp(tx, -2.0, 2.0);
+    standZ = unit.position.z - unit.dimensions.depth / 2 - 0.85;
+  } else if (unit.type === 'back_block') {
+    standX = THREE.MathUtils.clamp(
+      tx,
+      unit.position.x - unit.dimensions.width / 2 + 0.25,
+      unit.position.x + unit.dimensions.width / 2 - 0.25
+    );
+    standZ = unit.position.z + unit.dimensions.depth / 2 + 0.92;
+  } else if (unit.type === 'parapharmacy') {
+    standX = unit.position.x + unit.dimensions.depth / 2 + 1.25;
+    standZ = THREE.MathUtils.clamp(tz, 1.3, 4.9);
+  } else if (unit.type === 'tableaux_cabinet' || unit.type === 'fridge') {
+    standX = -5.08;
+    standZ = THREE.MathUtils.clamp(tz, -4.85, -1.55);
+  } else if (unit.type === 'aisle_cabinet') {
+    if (unit.aisle === 'allee-3') {
+      standX = 3.15;
+    } else if (unit.aisle === 'allee-1') {
+      standX = -3.0;
+    } else {
+      standX = 0.0;
+    }
+    standZ = THREE.MathUtils.clamp(tz, -4.85, -1.35);
+  } else {
+    const nx = Math.sin(unit.rotationY);
+    const nz = Math.cos(unit.rotationY);
+    standX = tx + nx * 1.15;
+    standZ = tz + nz * 1.15;
+  }
+
+  return computeWalkPoseLookingAt(standX, standZ, tx, ty, tz, colliders);
 }
 
 /**
@@ -297,15 +615,23 @@ export function Pharmacy3DMap({
   onOpenStructureModal,
   isDark,
 }: Pharmacy3DMapProps) {
+  const fullscreenContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const search3dInputRef = useRef<HTMLInputElement | null>(null);
   const search3dContainerRef = useRef<HTMLDivElement | null>(null);
+  const joystickPadRef = useRef<HTMLDivElement | null>(null);
+  const joystickKnobRef = useRef<HTMLDivElement | null>(null);
+  const joystickPointerIdRef = useRef<number | null>(null);
+  const nativeFullscreenRef = useRef<boolean>(false);
+  const savedOrbitViewRef = useRef<{ position: Vector3Tuple; target: Vector3Tuple } | null>(null);
 
   const [webglError, setWebglError] = useState<string | null>(null);
   const [search3dQuery, setSearch3dQuery] = useState('');
   const [isSearchDropdownOpen, setIsSearchDropdownOpen] = useState(false);
   const [internalHighlightedMed, setInternalHighlightedMed] = useState<Medication | null>(null);
 
+  const [navigationMode, setNavigationMode] = useState<NavigationMode>('orbit');
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [activePreset, setActivePreset] = useState<CameraPresetId>('global');
   const [isolatedAisle, setIsolatedAisle] = useState<AisleId | null>(null);
   const [isolationEnabled, setIsolationEnabled] = useState<boolean>(true);
@@ -466,7 +792,14 @@ export function Pharmacy3DMap({
     isSoftwareGl: boolean;
     isDark: boolean;
     requestRender: () => void;
+    syncCanvasSize: () => void;
+    navigationMode: NavigationMode;
     transition: CameraTransitionState | null;
+    walkTransition: WalkTransitionState | null;
+    walkPose: WalkPose;
+    walkColliders: Collider2D[];
+    walkPressedKeys: Set<string>;
+    joystickInput: { x: number; y: number };
     continuousZoomDir: -1 | 0 | 1;
     focusedUnitIds: Set<string> | null;
     fadeLeftWall: boolean;
@@ -481,6 +814,9 @@ export function Pharmacy3DMap({
 
   const isolationEnabledRef = useRef(isolationEnabled);
   isolationEnabledRef.current = isolationEnabled;
+
+  const navigationModeRef = useRef(navigationMode);
+  navigationModeRef.current = navigationMode;
 
   // Hold-to-zoom state for floating +/- buttons
   const holdZoomRef = useRef<{
@@ -498,8 +834,9 @@ export function Pharmacy3DMap({
   });
 
   // Compute which units are currently opaque (null = all opaque)
-  // During active medication guidance, isolate ONLY the target unit so opposing cabinets become light ghost glass
+  // In Walk mode, keep all furniture 100% opaque for realistic first-person immersion
   const focusedUnitIds = useMemo(() => {
+    if (navigationMode === 'walk') return null;
     if (!isolationEnabled) return null;
     if (
       (activePreset === 'global' || activePreset === 'top') &&
@@ -515,10 +852,19 @@ export function Pharmacy3DMap({
     const focusedUnit =
       selectedCompartment?.unitId ?? (isolatedAisle ? null : activeGuidance?.unitId ?? null);
     return getFocusedUnitIds(layout, isolatedAisle, focusedUnit);
-  }, [isolationEnabled, activePreset, layout, isolatedAisle, selectedCompartment, activeGuidance]);
+  }, [
+    navigationMode,
+    isolationEnabled,
+    activePreset,
+    layout,
+    isolatedAisle,
+    selectedCompartment,
+    activeGuidance,
+  ]);
 
-  // Automatically fade the left backroom wall + separation stub when inspecting Tableaux & Frigo
+  // Automatically fade the left backroom wall + separation stub when inspecting Tableaux & Frigo in Orbit mode
   const shouldFadeLeftWall = useMemo(() => {
+    if (navigationMode === 'walk') return false;
     if (!isolationEnabled) return false;
     return (
       activePreset === 'tableaux-frigo' ||
@@ -528,7 +874,14 @@ export function Pharmacy3DMap({
       activeGuidance?.unitId === 'tableaux' ||
       activeGuidance?.unitId === 'frigo'
     );
-  }, [isolationEnabled, activePreset, isolatedAisle, selectedCompartment, activeGuidance]);
+  }, [
+    navigationMode,
+    isolationEnabled,
+    activePreset,
+    isolatedAisle,
+    selectedCompartment,
+    activeGuidance,
+  ]);
 
   const pendingCameraViewRef = useRef<{
     position: Vector3Tuple;
@@ -563,7 +916,138 @@ export function Pharmacy3DMap({
     []
   );
 
-  // Smoothly focus camera directly face-to-face onto a specific compartment (double-tap, Focus button, search)
+  const animateWalkTo = useCallback((targetPose: WalkPose, durationMs = WALK_GLIDE_MS) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    engine.transition = null;
+    engine.continuousZoomDir = 0;
+    const safe = pushOutCircleAABB(
+      targetPose.x,
+      targetPose.z,
+      WALK_PLAYER_RADIUS,
+      engine.walkColliders
+    );
+    const clampedPitch = THREE.MathUtils.clamp(targetPose.pitch, -WALK_MAX_PITCH, WALK_MAX_PITCH);
+    const normYaw = normalizeAngle(targetPose.yaw);
+    if (durationMs <= 0) {
+      engine.walkTransition = null;
+      engine.walkPose.x = safe.x;
+      engine.walkPose.z = safe.z;
+      engine.walkPose.yaw = normYaw;
+      engine.walkPose.pitch = clampedPitch;
+    } else {
+      engine.walkTransition = {
+        startX: engine.walkPose.x,
+        endX: safe.x,
+        startZ: engine.walkPose.z,
+        endZ: safe.z,
+        startYaw: engine.walkPose.yaw,
+        endYaw: normYaw,
+        startPitch: engine.walkPose.pitch,
+        endPitch: clampedPitch,
+        startTime: null,
+        durationMs: Math.max(120, durationMs),
+      };
+    }
+    engine.requestRender();
+  }, []);
+
+  const resetJoystickVisual = useCallback(() => {
+    joystickPointerIdRef.current = null;
+    if (joystickKnobRef.current) {
+      joystickKnobRef.current.style.transform = 'translate3d(0px, 0px, 0px)';
+    }
+    if (engineRef.current) {
+      engineRef.current.joystickInput.x = 0;
+      engineRef.current.joystickInput.y = 0;
+    }
+  }, []);
+
+  // Switch instantaneously between Orbit mode (OrbitControls, FOV 42°) and Walk mode (y=1.60, FOV 62°)
+  const handleSetNavigationMode = useCallback(
+    (nextMode: NavigationMode, options?: { skipOrbitRestore?: boolean }) => {
+      if (navigationModeRef.current === nextMode) return;
+      const engine = engineRef.current;
+
+      navigationModeRef.current = nextMode;
+      setNavigationMode(nextMode);
+      resetJoystickVisual();
+
+      if (!engine) return;
+
+      engine.walkPressedKeys.clear();
+      engine.transition = null;
+      engine.walkTransition = null;
+      engine.continuousZoomDir = 0;
+
+      if (nextMode === 'walk') {
+        // Save current orbit camera view so returning to Orbit feels seamless
+        savedOrbitViewRef.current = {
+          position: {
+            x: engine.camera.position.x,
+            y: engine.camera.position.y,
+            z: engine.camera.position.z,
+          },
+          target: {
+            x: engine.controls.target.x,
+            y: engine.controls.target.y,
+            z: engine.controls.target.z,
+          },
+        };
+        engine.navigationMode = 'walk';
+        engine.controls.enabled = false;
+        engine.camera.fov = WALK_FOV;
+        engine.camera.updateProjectionMatrix();
+
+        // Start behind the counter facing the Entrée arrière passage
+        const startSafe = pushOutCircleAABB(
+          WALK_START_POSE.x,
+          WALK_START_POSE.z,
+          WALK_PLAYER_RADIUS,
+          engine.walkColliders
+        );
+        engine.walkPose = {
+          x: startSafe.x,
+          z: startSafe.z,
+          yaw: WALK_START_POSE.yaw,
+          pitch: WALK_START_POSE.pitch,
+        };
+        engine.camera.position.set(engine.walkPose.x, WALK_EYE_HEIGHT, engine.walkPose.z);
+        engine.camera.rotation.order = 'YXZ';
+        engine.camera.rotation.set(engine.walkPose.pitch, engine.walkPose.yaw, 0, 'YXZ');
+        engine.requestRender();
+      } else {
+        engine.navigationMode = 'orbit';
+        engine.camera.fov = ORBIT_FOV;
+        engine.camera.updateProjectionMatrix();
+        engine.camera.rotation.order = 'XYZ';
+        engine.controls.enabled = true;
+
+        if (!options?.skipOrbitRestore) {
+          const restoreView = savedOrbitViewRef.current ?? {
+            position: CAMERA_PRESETS[0].position,
+            target: CAMERA_PRESETS[0].target,
+          };
+          // Put OrbitControls target in front of the current eye position before gliding out smoothly
+          const lookDist = 2.0;
+          const lookX = engine.walkPose.x - Math.sin(engine.walkPose.yaw) * lookDist;
+          const lookZ = engine.walkPose.z - Math.cos(engine.walkPose.yaw) * lookDist;
+          engine.controls.target.set(
+            THREE.MathUtils.clamp(lookX, TARGET_BOUNDS.minX, TARGET_BOUNDS.maxX),
+            1.15,
+            THREE.MathUtils.clamp(lookZ, TARGET_BOUNDS.minZ, TARGET_BOUNDS.maxZ)
+          );
+          engine.controls.update();
+          animateCameraTo(restoreView.position, restoreView.target, CAMERA_GLIDE_MS);
+        } else {
+          engine.requestRender();
+        }
+      }
+    },
+    [animateCameraTo, resetJoystickVisual]
+  );
+
+  // Smoothly focus camera directly face-to-face onto a specific compartment (Orbit OR Walk mode)
   const focusCompartment = useCallback(
     (
       unitId: string,
@@ -580,6 +1064,18 @@ export function Pharmacy3DMap({
       const builtComp = engine?.built?.compartmentsByKey.get(key);
       const builtUnit = engine?.built?.unitsById.get(unitId);
 
+      // In Walk mode, glide smoothly to a clear standing spot right in front of the targeted shelf/drawer
+      if (navigationModeRef.current === 'walk' && engine) {
+        const walkTarget = computeWalkPoseForCompartment(
+          unit,
+          builtComp,
+          builtUnit?.group,
+          engine.walkColliders
+        );
+        animateWalkTo(walkTarget, Math.max(WALK_GLIDE_MS, durationMs));
+        return;
+      }
+
       if (builtComp && builtUnit) {
         const closeView = computeCompartmentFocusView(
           unit,
@@ -593,7 +1089,7 @@ export function Pharmacy3DMap({
         animateCameraTo(unitView.position, unitView.target, durationMs);
       }
     },
-    [animateCameraTo]
+    [animateCameraTo, animateWalkTo]
   );
 
   // Trigger camera glide, isolation, and selection when activeGuidance changes ("Voir en 3D" / search / fallback)
@@ -614,8 +1110,10 @@ export function Pharmacy3DMap({
       compartmentIndex: activeGuidance.compartmentIndex,
     });
     setActivePreset(getCameraPresetForUnit(activeGuidance.unit));
-    setIsolatedAisle(activeGuidance.unit.aisle);
-    setIsolationEnabled(true);
+    if (navigationModeRef.current !== 'walk') {
+      setIsolatedAisle(activeGuidance.unit.aisle);
+      setIsolationEnabled(true);
+    }
     setIsEditingRule(false);
 
     focusCompartment(
@@ -655,12 +1153,29 @@ export function Pharmacy3DMap({
     onClearHighlight();
   }, [onClearHighlight]);
 
-  // Select a camera preset from the horizontal bar
+  // Select a camera preset from the horizontal bar (stays in Walk mode for walkable aisle shortcuts!)
   const handleSelectCameraPreset = useCallback(
     (presetId: CameraPresetId) => {
       const preset = CAMERA_PRESETS.find((p) => p.id === presetId);
       if (!preset) return;
       setActivePreset(presetId);
+
+      if (navigationModeRef.current === 'walk') {
+        if (presetId === 'global' || presetId === 'top') {
+          // Aerial overview presets switch cleanly back to Orbit mode
+          setIsolatedAisle(null);
+          setIsolationEnabled(false);
+          setSelectedCompartment(null);
+          handleSetNavigationMode('orbit', { skipOrbitRestore: true });
+          animateCameraTo(preset.position, preset.target, CAMERA_GLIDE_MS);
+          return;
+        }
+        const engine = engineRef.current;
+        const walkPose = computeWalkPoseForPreset(presetId, engine?.walkColliders ?? []);
+        animateWalkTo(walkPose, WALK_GLIDE_MS);
+        return;
+      }
+
       setIsolatedAisle(preset.isolateAisle);
       if (preset.isolateAisle !== null) {
         setIsolationEnabled(true);
@@ -671,7 +1186,266 @@ export function Pharmacy3DMap({
       }
       animateCameraTo(preset.position, preset.target, CAMERA_GLIDE_MS);
     },
-    [animateCameraTo]
+    [animateCameraTo, animateWalkTo, handleSetNavigationMode]
+  );
+
+  // Fullscreen management (CSS fixed inset-0 guaranteed on iOS Safari / PWA / iframe + silent native API)
+  const enterFullscreen = useCallback(() => {
+    setIsFullscreen(true);
+    try {
+      const docEl = document.documentElement as HTMLElement & {
+        webkitRequestFullscreen?: () => Promise<void> | void;
+      };
+      if (typeof docEl.requestFullscreen === 'function') {
+        const result = docEl.requestFullscreen();
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {
+            // Silent fallback to CSS fullscreen
+          });
+        }
+      } else if (typeof docEl.webkitRequestFullscreen === 'function') {
+        docEl.webkitRequestFullscreen();
+      }
+    } catch {
+      // Silent fallback to CSS fullscreen
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    setIsFullscreen(false);
+    try {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+        webkitExitFullscreen?: () => Promise<void> | void;
+      };
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') {
+        const result = doc.exitFullscreen();
+        if (result && typeof result.catch === 'function') {
+          result.catch(() => {
+            // Ignore exitFullscreen rejection
+          });
+        }
+      } else if (doc.webkitFullscreenElement && typeof doc.webkitExitFullscreen === 'function') {
+        doc.webkitExitFullscreen();
+      }
+    } catch {
+      // Silent fallback
+    }
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      exitFullscreen();
+    } else {
+      enterFullscreen();
+    }
+  }, [isFullscreen, enterFullscreen, exitFullscreen]);
+
+  // Synchronize native fullscreenchange, lock background scroll in fullscreen, & handle Escape key
+  useEffect(() => {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null };
+    const onFullscreenChange = () => {
+      const activeEl = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+      if (activeEl) {
+        nativeFullscreenRef.current = true;
+      } else if (nativeFullscreenRef.current) {
+        nativeFullscreenRef.current = false;
+        setIsFullscreen(false);
+      }
+      window.requestAnimationFrame(() => {
+        engineRef.current?.syncCanvasSize();
+      });
+    };
+
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', onFullscreenChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isFullscreen) {
+      window.requestAnimationFrame(() => {
+        engineRef.current?.syncCanvasSize();
+      });
+      return;
+    }
+
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+
+    const onKeyDownEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (isEditableElement(event.target)) return;
+      event.preventDefault();
+      exitFullscreen();
+    };
+    window.addEventListener('keydown', onKeyDownEscape);
+
+    const raf1 = window.requestAnimationFrame(() => {
+      engineRef.current?.syncCanvasSize();
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.removeEventListener('keydown', onKeyDownEscape);
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+    };
+  }, [isFullscreen, exitFullscreen]);
+
+  // Exit native fullscreen cleanly if the component unmounts while in fullscreen
+  useEffect(() => {
+    return () => {
+      try {
+        if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+          document.exitFullscreen().catch(() => {});
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, []);
+
+  // Desktop keyboard walking controls (ZQSD AZERTY, WASD QWERTY, Arrow keys) — ignored inside search/inputs
+  useEffect(() => {
+    const WALK_KEYS = new Set([
+      'z',
+      'q',
+      's',
+      'd',
+      'w',
+      'a',
+      'arrowup',
+      'arrowdown',
+      'arrowleft',
+      'arrowright',
+    ]);
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const engine = engineRef.current;
+      if (!engine || engine.navigationMode !== 'walk') return;
+      if (isEditableElement(event.target)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const key = event.key.toLowerCase();
+      if (!WALK_KEYS.has(key)) return;
+
+      if (key.startsWith('arrow')) {
+        event.preventDefault();
+      }
+      engine.walkTransition = null;
+      if (!engine.walkPressedKeys.has(key)) {
+        engine.walkPressedKeys.add(key);
+        engine.requestRender();
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      const key = event.key.toLowerCase();
+      if (engine.walkPressedKeys.has(key)) {
+        engine.walkPressedKeys.delete(key);
+      }
+    };
+
+    const onWindowBlur = () => {
+      const engine = engineRef.current;
+      if (engine) {
+        engine.walkPressedKeys.clear();
+        engine.joystickInput.x = 0;
+        engine.joystickInput.y = 0;
+      }
+      resetJoystickVisual();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, [resetJoystickVisual]);
+
+  // Virtual joystick touch/pointer handlers (smooth proportional movement, supports multi-touch look simultaneously)
+  const updateJoystickFromClientPoint = useCallback((clientX: number, clientY: number) => {
+    const pad = joystickPadRef.current;
+    const engine = engineRef.current;
+    if (!pad || !engine) return;
+
+    const rect = pad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+
+    if (dist > JOYSTICK_MAX_RADIUS_PX) {
+      const scale = JOYSTICK_MAX_RADIUS_PX / dist;
+      dx *= scale;
+      dy *= scale;
+    }
+
+    if (joystickKnobRef.current) {
+      joystickKnobRef.current.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0px)`;
+    }
+
+    const normX = dx / JOYSTICK_MAX_RADIUS_PX;
+    const normY = -dy / JOYSTICK_MAX_RADIUS_PX; // Up = forward (+1)
+    const normMag = Math.hypot(normX, normY);
+
+    if (normMag < JOYSTICK_DEADZONE) {
+      engine.joystickInput.x = 0;
+      engine.joystickInput.y = 0;
+    } else {
+      const scaled = (normMag - JOYSTICK_DEADZONE) / (1 - JOYSTICK_DEADZONE);
+      engine.joystickInput.x = (normX / normMag) * scaled;
+      engine.joystickInput.y = (normY / normMag) * scaled;
+      engine.walkTransition = null;
+      engine.requestRender();
+    }
+  }, []);
+
+  const handleJoystickPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.pointerType === 'mouse' && event.button !== 0) return;
+      joystickPointerIdRef.current = event.pointerId;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+      updateJoystickFromClientPoint(event.clientX, event.clientY);
+    },
+    [updateJoystickFromClientPoint]
+  );
+
+  const handleJoystickPointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (joystickPointerIdRef.current !== event.pointerId) return;
+      event.stopPropagation();
+      event.preventDefault();
+      updateJoystickFromClientPoint(event.clientX, event.clientY);
+    },
+    [updateJoystickFromClientPoint]
+  );
+
+  const handleJoystickPointerEnd = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (joystickPointerIdRef.current !== event.pointerId) return;
+      event.stopPropagation();
+      resetJoystickVisual();
+    },
+    [resetJoystickVisual]
   );
 
   // Surgical progressive single-tap zoom (slows automatically when very close to a shelf)
@@ -798,8 +1572,10 @@ export function Pharmacy3DMap({
     if (targetComp) {
       const unit = unitsById[targetComp.unitId];
       if (unit) {
-        setIsolationEnabled(true);
-        setIsolatedAisle(unit.aisle);
+        if (navigationModeRef.current !== 'walk') {
+          setIsolationEnabled(true);
+          setIsolatedAisle(unit.aisle);
+        }
         setActivePreset(getCameraPresetForUnit(unit));
       }
       focusCompartment(
@@ -809,6 +1585,13 @@ export function Pharmacy3DMap({
         1.0,
         CAMERA_GLIDE_MS
       );
+      return;
+    }
+
+    if (navigationModeRef.current === 'walk') {
+      const walkPresetId: CameraPresetId =
+        activePreset === 'global' || activePreset === 'top' ? 'comptoir' : activePreset;
+      handleSelectCameraPreset(walkPresetId);
       return;
     }
 
@@ -823,6 +1606,16 @@ export function Pharmacy3DMap({
     activePreset,
     handleSelectCameraPreset,
   ]);
+
+  // Reset view: in Walk mode returns behind counter facing Entrée arrière; in Orbit mode returns to Vue globale
+  const handleResetView = useCallback(() => {
+    if (navigationModeRef.current === 'walk') {
+      setActivePreset('comptoir');
+      animateWalkTo(WALK_START_POSE, WALK_GLIDE_MS);
+      return;
+    }
+    handleSelectCameraPreset('global');
+  }, [animateWalkTo, handleSelectCameraPreset]);
 
   // Initialize Three.js WebGLRenderer, Scene, Lights, RoomEnvironment & OrbitControls ONCE
   useEffect(() => {
@@ -876,7 +1669,7 @@ export function Pharmacy3DMap({
 
     // Camera positioned at Vue globale initially (near = 0.05 prevents close-up geometry clipping)
     const globalPreset = CAMERA_PRESETS[0];
-    const camera = new THREE.PerspectiveCamera(42, initWidth / initHeight, 0.05, 90);
+    const camera = new THREE.PerspectiveCamera(ORBIT_FOV, initWidth / initHeight, 0.05, 90);
     camera.position.set(
       globalPreset.position.x,
       globalPreset.position.y,
@@ -1101,13 +1894,19 @@ export function Pharmacy3DMap({
       let stillAnimating = false;
       const { smartWalls, unitsById: builtUnits } = engine.built;
 
-      // Precompute camera -> target and camera -> interior-center rays once
-      _scratchRayDir.copy(controls.target).sub(camera.position);
-      const distToTarget = _scratchRayDir.length();
-      const hasTargetRay = distToTarget > 0.05;
-      if (hasTargetRay) {
-        _scratchWallRay.origin.copy(camera.position);
-        _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+      const isWalkMode = engine.navigationMode === 'walk';
+
+      // Precompute camera -> target and camera -> interior-center rays once (Orbit mode only)
+      let distToTarget = 0;
+      let hasTargetRay = false;
+      if (!isWalkMode) {
+        _scratchRayDir.copy(controls.target).sub(camera.position);
+        distToTarget = _scratchRayDir.length();
+        hasTargetRay = distToTarget > 0.05;
+        if (hasTargetRay) {
+          _scratchWallRay.origin.copy(camera.position);
+          _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+        }
       }
 
       const wallLerp = isSoftwareGl ? 1 : Math.min(1, dt * 11);
@@ -1115,54 +1914,57 @@ export function Pharmacy3DMap({
       for (const wall of smartWalls) {
         let obstructed = false;
 
-        // Rule A: Left backroom focus override when inspecting Tableaux & Frigo
-        if (wall.isLeftBackroom && engine.fadeLeftWall) {
-          obstructed = true;
-        }
-
-        // Rule B: Exterior perimeter wall sits behind camera relative to its inward normal
-        if (!obstructed && !wall.isPartition) {
-          _scratchToWall.copy(camera.position).sub(wall.planePoint);
-          const signedDist = _scratchToWall.dot(wall.inwardNormal);
-          if (signedDist < 0.45) {
+        if (!isWalkMode) {
+          // Rule A: Left backroom focus override when inspecting Tableaux & Frigo
+          if (wall.isLeftBackroom && engine.fadeLeftWall) {
             obstructed = true;
           }
-        }
 
-        // Rule C: Ray from camera to controls.target passes through wall bounding box
-        if (!obstructed && hasTargetRay) {
-          const hit = _scratchWallRay.intersectBox(wall.worldBox, _scratchRayHit);
-          if (hit) {
-            const hitDist = hit.distanceTo(camera.position);
-            if (hitDist > 0.02 && hitDist < distToTarget - 0.14) {
+          // Rule B: Exterior perimeter wall sits behind camera relative to its inward normal
+          if (!obstructed && !wall.isPartition) {
+            _scratchToWall.copy(camera.position).sub(wall.planePoint);
+            const signedDist = _scratchToWall.dot(wall.inwardNormal);
+            if (signedDist < 0.45) {
               obstructed = true;
             }
           }
-        }
 
-        // Rule D: Exterior wall sits between camera and pharmacy interior center
-        if (!obstructed && !wall.isPartition) {
-          _scratchRayDir.copy(_pharmacyInteriorCenter).sub(camera.position);
-          const distToCenter = _scratchRayDir.length();
-          if (distToCenter > 0.1) {
-            _scratchWallRay.origin.copy(camera.position);
-            _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToCenter);
+          // Rule C: Ray from camera to controls.target passes through wall bounding box
+          if (!obstructed && hasTargetRay) {
             const hit = _scratchWallRay.intersectBox(wall.worldBox, _scratchRayHit);
             if (hit) {
               const hitDist = hit.distanceTo(camera.position);
-              if (hitDist > 0.02 && hitDist < distToCenter - 0.18) {
+              if (hitDist > 0.02 && hitDist < distToTarget - 0.14) {
                 obstructed = true;
               }
             }
-            // Restore target ray for subsequent walls
-            if (hasTargetRay) {
-              _scratchRayDir.copy(controls.target).sub(camera.position);
-              _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+          }
+
+          // Rule D: Exterior wall sits between camera and pharmacy interior center
+          if (!obstructed && !wall.isPartition) {
+            _scratchRayDir.copy(_pharmacyInteriorCenter).sub(camera.position);
+            const distToCenter = _scratchRayDir.length();
+            if (distToCenter > 0.1) {
+              _scratchWallRay.origin.copy(camera.position);
+              _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToCenter);
+              const hit = _scratchWallRay.intersectBox(wall.worldBox, _scratchRayHit);
+              if (hit) {
+                const hitDist = hit.distanceTo(camera.position);
+                if (hitDist > 0.02 && hitDist < distToCenter - 0.18) {
+                  obstructed = true;
+                }
+              }
+              // Restore target ray for subsequent walls
+              if (hasTargetRay) {
+                _scratchRayDir.copy(controls.target).sub(camera.position);
+                _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+              }
             }
           }
         }
 
-        wall.targetOpacity = obstructed ? 0.08 : 1.0;
+        // In Walk mode, all exterior & partition walls remain 100% opaque for realistic immersion
+        wall.targetOpacity = isWalkMode ? 1.0 : obstructed ? 0.08 : 1.0;
         const diff = wall.targetOpacity - wall.currentOpacity;
         if (Math.abs(diff) > 0.004) {
           wall.currentOpacity += diff * wallLerp;
@@ -1244,58 +2046,128 @@ export function Pharmacy3DMap({
         const engine = engineRef.current;
         let needsMoreFrames = false;
 
-        // Smooth cubic ease-out camera glide (~450ms) for presets, double-tap focus, & search
-        if (engine?.transition) {
-          const tr = engine.transition;
-          if (tr.startTime === null) {
-            tr.startTime = now;
-          }
-          const elapsed = now - tr.startTime;
-          const rawT = tr.durationMs > 0 ? Math.min(1, Math.max(0, elapsed / tr.durationMs)) : 1;
-          const eased = 1 - Math.pow(1 - rawT, 3);
+        if (engine?.navigationMode === 'walk') {
+          if (engine.walkTransition) {
+            const wt = engine.walkTransition;
+            if (wt.startTime === null) {
+              wt.startTime = now;
+            }
+            const elapsed = now - wt.startTime;
+            const rawT = wt.durationMs > 0 ? Math.min(1, Math.max(0, elapsed / wt.durationMs)) : 1;
+            const eased = 1 - Math.pow(1 - rawT, 3);
 
-          camera.position.lerpVectors(tr.startPos, tr.endPos, eased);
-          controls.target.lerpVectors(tr.startTarget, tr.endTarget, eased);
+            engine.walkPose.x = THREE.MathUtils.lerp(wt.startX, wt.endX, eased);
+            engine.walkPose.z = THREE.MathUtils.lerp(wt.startZ, wt.endZ, eased);
+            engine.walkPose.yaw = lerpAngle(wt.startYaw, wt.endYaw, eased);
+            engine.walkPose.pitch = THREE.MathUtils.lerp(wt.startPitch, wt.endPitch, eased);
 
-          if (rawT >= 1) {
-            camera.position.copy(tr.endPos);
-            controls.target.copy(tr.endTarget);
-            engine.transition = null;
+            if (rawT >= 1) {
+              engine.walkPose.x = wt.endX;
+              engine.walkPose.z = wt.endZ;
+              engine.walkPose.yaw = normalizeAngle(wt.endYaw);
+              engine.walkPose.pitch = wt.endPitch;
+              engine.walkTransition = null;
+            } else {
+              needsMoreFrames = true;
+            }
           } else {
+            const keys = engine.walkPressedKeys;
+            const kbFwd =
+              (keys.has('z') || keys.has('w') || keys.has('arrowup') ? 1 : 0) -
+              (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+            const kbRight =
+              (keys.has('d') || keys.has('arrowright') ? 1 : 0) -
+              (keys.has('q') || keys.has('a') || keys.has('arrowleft') ? 1 : 0);
+
+            let inputFwd = kbFwd + engine.joystickInput.y;
+            let inputRight = kbRight + engine.joystickInput.x;
+            const mag = Math.hypot(inputFwd, inputRight);
+            if (mag > 1) {
+              inputFwd /= mag;
+              inputRight /= mag;
+            }
+
+            if (mag > 0.03) {
+              const yaw = engine.walkPose.yaw;
+              const fwdX = -Math.sin(yaw);
+              const fwdZ = -Math.cos(yaw);
+              const rightX = Math.cos(yaw);
+              const rightZ = -Math.sin(yaw);
+
+              const moveX = (fwdX * inputFwd + rightX * inputRight) * WALK_SPEED * dt;
+              const moveZ = (fwdZ * inputFwd + rightZ * inputRight) * WALK_SPEED * dt;
+
+              const resolved = resolveWalkStep(
+                engine.walkPose.x,
+                engine.walkPose.z,
+                moveX,
+                moveZ,
+                WALK_PLAYER_RADIUS,
+                engine.walkColliders
+              );
+              engine.walkPose.x = resolved.x;
+              engine.walkPose.z = resolved.z;
+              needsMoreFrames = true;
+            }
+          }
+
+          camera.position.set(engine.walkPose.x, WALK_EYE_HEIGHT, engine.walkPose.z);
+          camera.rotation.order = 'YXZ';
+          camera.rotation.set(engine.walkPose.pitch, engine.walkPose.yaw, 0, 'YXZ');
+        } else {
+          // Smooth cubic ease-out camera glide (~450ms) for presets, double-tap focus, & search
+          if (engine?.transition) {
+            const tr = engine.transition;
+            if (tr.startTime === null) {
+              tr.startTime = now;
+            }
+            const elapsed = now - tr.startTime;
+            const rawT = tr.durationMs > 0 ? Math.min(1, Math.max(0, elapsed / tr.durationMs)) : 1;
+            const eased = 1 - Math.pow(1 - rawT, 3);
+
+            camera.position.lerpVectors(tr.startPos, tr.endPos, eased);
+            controls.target.lerpVectors(tr.startTarget, tr.endTarget, eased);
+
+            if (rawT >= 1) {
+              camera.position.copy(tr.endPos);
+              controls.target.copy(tr.endTarget);
+              engine.transition = null;
+            } else {
+              needsMoreFrames = true;
+            }
+          }
+
+          // Smooth continuous press-and-hold +/- zoom with automatic proximity deceleration
+          if (engine && engine.continuousZoomDir !== 0) {
+            _scratchZoomVec.copy(camera.position).sub(controls.target);
+            const currentDist = _scratchZoomVec.length();
+            if (currentDist > 0.001) {
+              const proximityT = THREE.MathUtils.clamp(
+                (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
+                0.2,
+                1.0
+              );
+              const zoomRate = THREE.MathUtils.lerp(0.55, 1.55, proximityT);
+              const nextDist = THREE.MathUtils.clamp(
+                currentDist * Math.exp(engine.continuousZoomDir * zoomRate * dt),
+                CAMERA_MIN_DISTANCE,
+                CAMERA_MAX_DISTANCE
+              );
+              _scratchZoomVec.multiplyScalar(nextDist / currentDist).add(controls.target);
+              camera.position.set(
+                _scratchZoomVec.x,
+                Math.max(0.24, _scratchZoomVec.y),
+                _scratchZoomVec.z
+              );
+            }
             needsMoreFrames = true;
           }
-        }
 
-        // Smooth continuous press-and-hold +/- zoom with automatic proximity deceleration
-        if (engine && engine.continuousZoomDir !== 0) {
-          _scratchZoomVec.copy(camera.position).sub(controls.target);
-          const currentDist = _scratchZoomVec.length();
-          if (currentDist > 0.001) {
-            const proximityT = THREE.MathUtils.clamp(
-              (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
-              0.2,
-              1.0
-            );
-            const zoomRate = THREE.MathUtils.lerp(0.55, 1.55, proximityT);
-            const nextDist = THREE.MathUtils.clamp(
-              currentDist * Math.exp(engine.continuousZoomDir * zoomRate * dt),
-              CAMERA_MIN_DISTANCE,
-              CAMERA_MAX_DISTANCE
-            );
-            _scratchZoomVec.multiplyScalar(nextDist / currentDist).add(controls.target);
-            camera.position.set(
-              _scratchZoomVec.x,
-              Math.max(0.24, _scratchZoomVec.y),
-              _scratchZoomVec.z
-            );
+          const dampingChanged = controls.update();
+          clampControlsTarget(controls, camera);
+          if (dampingChanged && !isSoftwareGl) {
+            needsMoreFrames = true;
           }
-          needsMoreFrames = true;
-        }
-
-        const dampingChanged = controls.update();
-        clampControlsTarget(controls, camera);
-        if (dampingChanged && !isSoftwareGl) {
-          needsMoreFrames = true;
         }
 
         // Update dynamic dollhouse walls & zoom-reveal level number badges
@@ -1347,6 +2219,23 @@ export function Pharmacy3DMap({
       controls.update();
     }
 
+    // Responsive ResizeObserver + orientationchange sync (immediate aspect/setSize on fullscreen & rotation)
+    let lastWidth = initWidth;
+    let lastHeight = initHeight;
+    const handleResize = () => {
+      if (disposed || !mount) return;
+      const w = Math.max(240, mount.clientWidth);
+      const h = Math.max(200, mount.clientHeight);
+      if (w === lastWidth && h === lastHeight) return;
+      lastWidth = w;
+      lastHeight = h;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      renderer.render(scene, camera);
+      requestRender();
+    };
+
     engineRef.current = {
       scene,
       camera,
@@ -1361,7 +2250,14 @@ export function Pharmacy3DMap({
       isSoftwareGl,
       isDark,
       requestRender,
+      syncCanvasSize: handleResize,
+      navigationMode: navigationModeRef.current,
       transition: null,
+      walkTransition: null,
+      walkPose: { ...WALK_START_POSE },
+      walkColliders: buildWalkColliders(layoutRef.current, null),
+      walkPressedKeys: new Set<string>(),
+      joystickInput: { x: 0, y: 0 },
       continuousZoomDir: 0,
       focusedUnitIds: null,
       fadeLeftWall: false,
@@ -1372,6 +2268,7 @@ export function Pharmacy3DMap({
     };
 
     const onControlChange = () => {
+      if (engineRef.current?.navigationMode === 'walk') return;
       clampControlsTarget(controls, camera);
       requestRender();
     };
@@ -1391,24 +2288,57 @@ export function Pharmacy3DMap({
     controls.addEventListener('start', onControlStart);
     renderer.domElement.addEventListener('wheel', onWheelCancel, { passive: true });
 
-    // Strict mobile anti-misclick raycasting:
-    // Triggers ONLY on pointerup when a SINGLE finger/pointer was placed AND moved < 6px
+    // Strict mobile anti-misclick raycasting + Walk mode 1-finger / mouse look-drag:
+    // Shelf selection triggers ONLY on pointerup when a SINGLE pointer moved < 6px
     const raycaster = new THREE.Raycaster();
     const activePointers = new Set<number>();
     let downPointerId: number | null = null;
     let multiTouchOccurred = false;
     let downX = 0;
     let downY = 0;
+    let walkLookPointerId: number | null = null;
+    let walkLookLastX = 0;
+    let walkLookLastY = 0;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
     let lastTapKey: string | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
+      const engine = engineRef.current;
       // Any screen touch immediately interrupts active camera transition
-      if (engineRef.current) {
-        engineRef.current.transition = null;
-        engineRef.current.continuousZoomDir = 0;
+      if (engine) {
+        engine.transition = null;
+        engine.walkTransition = null;
+        engine.continuousZoomDir = 0;
+      }
+
+      if (engine?.navigationMode === 'walk') {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        activePointers.add(e.pointerId);
+
+        if (walkLookPointerId === null) {
+          walkLookPointerId = e.pointerId;
+          walkLookLastX = e.clientX;
+          walkLookLastY = e.clientY;
+          try {
+            renderer.domElement.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore if pointer capture is unavailable
+          }
+        }
+
+        if (activePointers.size > 1) {
+          multiTouchOccurred = true;
+          downPointerId = null;
+          return;
+        }
+
+        multiTouchOccurred = false;
+        downPointerId = e.pointerId;
+        downX = e.clientX;
+        downY = e.clientY;
+        return;
       }
 
       activePointers.add(e.pointerId);
@@ -1433,6 +2363,9 @@ export function Pharmacy3DMap({
 
     const onPointerCancel = (e: PointerEvent) => {
       activePointers.delete(e.pointerId);
+      if (walkLookPointerId === e.pointerId) {
+        walkLookPointerId = null;
+      }
       downPointerId = null;
       if (activePointers.size === 0) {
         multiTouchOccurred = false;
@@ -1444,6 +2377,10 @@ export function Pharmacy3DMap({
         downPointerId === e.pointerId && !multiTouchOccurred && activePointers.size === 1;
       activePointers.delete(e.pointerId);
 
+      if (walkLookPointerId === e.pointerId) {
+        walkLookPointerId = null;
+      }
+
       if (activePointers.size === 0) {
         multiTouchOccurred = false;
         downPointerId = null;
@@ -1452,7 +2389,7 @@ export function Pharmacy3DMap({
       if (!wasTrackedSingle) return;
 
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist >= TAP_MAX_MOVE_PX) return; // Moved >= 6px: orbit/pan gesture, never select
+      if (dist >= TAP_MAX_MOVE_PX) return; // Moved >= 6px: orbit/look gesture, never select
 
       const engine = engineRef.current;
       if (!engine?.built) return;
@@ -1503,6 +2440,36 @@ export function Pharmacy3DMap({
       setSelectedCompartment({ unitId, compartmentType, compartmentIndex });
       setIsEditingRule(false);
 
+      if (engine.navigationMode === 'walk') {
+        if (unit) {
+          setActivePreset(getCameraPresetForUnit(unit));
+          if (isDoubleTap) {
+            const builtComp = engine.built.compartmentsByKey.get(compKey);
+            const builtUnit = engine.built.unitsById.get(unitId);
+            const walkTarget = computeWalkPoseForCompartment(
+              unit,
+              builtComp,
+              builtUnit?.group,
+              engine.walkColliders
+            );
+            engine.walkTransition = {
+              startX: engine.walkPose.x,
+              endX: walkTarget.x,
+              startZ: engine.walkPose.z,
+              endZ: walkTarget.z,
+              startYaw: engine.walkPose.yaw,
+              endYaw: walkTarget.yaw,
+              startPitch: engine.walkPose.pitch,
+              endPitch: walkTarget.pitch,
+              startTime: null,
+              durationMs: WALK_GLIDE_MS,
+            };
+            engine.requestRender();
+          }
+        }
+        return;
+      }
+
       if (isDoubleTap && unit) {
         setIsolationEnabled(true);
         setIsolatedAisle(unit.aisle);
@@ -1528,9 +2495,36 @@ export function Pharmacy3DMap({
       }
     };
 
-    // Subtle pointer cursor on hover (desktop) + early drag check
+    // Walk mode head-look drag + subtle desktop pointer cursor on hover + early drag check
     let lastHoverTs = 0;
     const onPointerMove = (e: PointerEvent) => {
+      const engine = engineRef.current;
+
+      if (engine?.navigationMode === 'walk' && walkLookPointerId === e.pointerId) {
+        const dx = e.clientX - walkLookLastX;
+        const dy = e.clientY - walkLookLastY;
+        walkLookLastX = e.clientX;
+        walkLookLastY = e.clientY;
+
+        if (downPointerId === e.pointerId) {
+          const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
+          if (dragDist >= TAP_MAX_MOVE_PX) {
+            downPointerId = null;
+          }
+        }
+
+        if (dx !== 0 || dy !== 0) {
+          engine.walkPose.yaw = normalizeAngle(engine.walkPose.yaw + dx * WALK_LOOK_SENSITIVITY);
+          engine.walkPose.pitch = THREE.MathUtils.clamp(
+            engine.walkPose.pitch + dy * WALK_LOOK_SENSITIVITY,
+            -WALK_MAX_PITCH,
+            WALK_MAX_PITCH
+          );
+          requestRender();
+        }
+        return;
+      }
+
       if (downPointerId === e.pointerId) {
         const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
         if (dragDist >= TAP_MAX_MOVE_PX) {
@@ -1543,7 +2537,6 @@ export function Pharmacy3DMap({
       if (now - lastHoverTs < 60) return;
       lastHoverTs = now;
 
-      const engine = engineRef.current;
       if (!engine?.built) return;
 
       const rect = renderer.domElement.getBoundingClientRect();
@@ -1572,30 +2565,18 @@ export function Pharmacy3DMap({
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
-    // Responsive ResizeObserver (avoids redundant setSize clears and repaints immediately)
-    let lastWidth = initWidth;
-    let lastHeight = initHeight;
-    const handleResize = () => {
-      if (disposed || !mount) return;
-      const w = Math.max(280, mount.clientWidth);
-      const h = Math.max(260, mount.clientHeight);
-      if (w === lastWidth && h === lastHeight) return;
-      lastWidth = w;
-      lastHeight = h;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h, false);
-      renderer.render(scene, camera);
-      requestRender();
-    };
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(mount);
+    window.addEventListener('orientationchange', handleResize);
+    window.addEventListener('resize', handleResize);
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frameId);
       window.clearTimeout(frameId);
       resizeObserver.disconnect();
+      window.removeEventListener('orientationchange', handleResize);
+      window.removeEventListener('resize', handleResize);
 
       controls.removeEventListener('change', onControlChange);
       controls.removeEventListener('start', onControlStart);
@@ -1681,6 +2662,15 @@ export function Pharmacy3DMap({
 
     scene.add(built.root);
     engine.built = built;
+    engine.walkColliders = buildWalkColliders(layout, built);
+    const safeWalk = pushOutCircleAABB(
+      engine.walkPose.x,
+      engine.walkPose.z,
+      WALK_PLAYER_RADIUS,
+      engine.walkColliders
+    );
+    engine.walkPose.x = safeWalk.x;
+    engine.walkPose.z = safeWalk.z;
 
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
@@ -1848,341 +2838,512 @@ export function Pharmacy3DMap({
     isSearchDropdownOpen && search3dQuery.trim().length >= 2;
 
   return (
-    <div className="space-y-2.5" data-testid="pharmacy-3d-container">
-      {/* Compact Floating 3D Quick Search Bar */}
-      <div ref={search3dContainerRef} className="relative z-30">
-        <div className="relative flex items-center rounded-2xl border-2 border-slate-200 bg-white shadow-sm transition-colors focus-within:border-[#047857] dark:border-slate-700 dark:bg-[#131C2B] dark:focus-within:border-emerald-400">
-          <label htmlFor="pharmacy-3d-quick-search" className="sr-only">
-            Trouver un médicament en 3D
-          </label>
-          <Search
-            className="pointer-events-none ml-3.5 h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
-            aria-hidden="true"
-          />
-          <input
-            ref={search3dInputRef}
-            id="pharmacy-3d-quick-search"
-            data-testid="map3d-quick-search-input"
-            type="search"
-            inputMode="search"
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-            value={search3dQuery}
-            onFocus={() => setIsSearchDropdownOpen(true)}
-            onChange={(e) => {
-              setSearch3dQuery(e.target.value);
-              setIsSearchDropdownOpen(true);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && quickSearchResults.length > 0) {
-                e.preventDefault();
-                handleSelectQuick3DResult(quickSearchResults[0].medication);
-              } else if (e.key === 'Escape') {
-                setIsSearchDropdownOpen(false);
-                search3dInputRef.current?.blur();
-              }
-            }}
-            placeholder="Trouver un médicament en 3D..."
-            className="h-11 w-full bg-transparent px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden"
-          />
-          {search3dQuery.length > 0 && (
+    <div
+      ref={fullscreenContainerRef}
+      data-testid="pharmacy-3d-container"
+      data-navigation-mode={navigationMode}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
+      style={
+        isFullscreen
+          ? {
+              paddingTop: 'env(safe-area-inset-top)',
+              paddingBottom: 'env(safe-area-inset-bottom)',
+              paddingLeft: 'env(safe-area-inset-left)',
+              paddingRight: 'env(safe-area-inset-right)',
+            }
+          : undefined
+      }
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 flex h-[100dvh] w-screen flex-col overflow-hidden bg-[#F6F7F9] dark:bg-[#0B111A]'
+          : 'space-y-2.5'
+      }
+    >
+      {/* Top 3D Controls Stack (Search + Guidance Banner + Orbite|Marcher & Zone Shortcuts) */}
+      <div
+        className={
+          isFullscreen
+            ? 'shrink-0 space-y-1.5 border-b border-slate-200 bg-white px-2.5 pt-2 pb-1.5 shadow-xs dark:border-slate-800 dark:bg-[#131C2B]'
+            : 'space-y-2.5'
+        }
+      >
+        {/* Row 1: Compact Floating 3D Quick Search Bar (+ Exit Fullscreen button when in fullscreen) */}
+        <div className="flex items-center gap-2">
+          <div ref={search3dContainerRef} className="relative z-30 min-w-0 flex-1">
+            <div className="relative flex items-center rounded-2xl border-2 border-slate-200 bg-white shadow-sm transition-colors focus-within:border-[#047857] dark:border-slate-700 dark:bg-[#131C2B] dark:focus-within:border-emerald-400">
+              <label htmlFor="pharmacy-3d-quick-search" className="sr-only">
+                Trouver un médicament en 3D
+              </label>
+              <Search
+                className="pointer-events-none ml-3.5 h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <input
+                ref={search3dInputRef}
+                id="pharmacy-3d-quick-search"
+                data-testid="map3d-quick-search-input"
+                type="search"
+                inputMode="search"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={search3dQuery}
+                onFocus={() => setIsSearchDropdownOpen(true)}
+                onChange={(e) => {
+                  setSearch3dQuery(e.target.value);
+                  setIsSearchDropdownOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && quickSearchResults.length > 0) {
+                    e.preventDefault();
+                    handleSelectQuick3DResult(quickSearchResults[0].medication);
+                  } else if (e.key === 'Escape') {
+                    e.stopPropagation();
+                    setIsSearchDropdownOpen(false);
+                    search3dInputRef.current?.blur();
+                  }
+                }}
+                placeholder="Trouver un médicament en 3D..."
+                className="h-11 w-full bg-transparent px-3 text-sm font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-white dark:placeholder:text-slate-400 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {search3dQuery.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClear3DSearchAndFocus}
+                  aria-label="Effacer et chercher le médicament suivant"
+                  data-testid="map3d-quick-search-clear"
+                  className="mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white transition-transform hover:bg-slate-800 active:scale-95 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* Instant 5-Result Dropdown */}
+            {showQuickDropdown && (
+              <div
+                role="listbox"
+                aria-label="Résultats rapides en 3D"
+                data-testid="map3d-quick-search-dropdown"
+                className="absolute inset-x-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-[#131C2B]"
+              >
+                {quickSearchResults.length === 0 ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
+                    <span>Aucun médicament trouvé pour « {search3dQuery.trim()} »</span>
+                    {onAddFallbackMedication && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const q = search3dQuery.trim();
+                          setIsSearchDropdownOpen(false);
+                          search3dInputRef.current?.blur();
+                          onAddFallbackMedication(q, 'general-az');
+                        }}
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-xs font-bold text-white hover:bg-[#065F46]"
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Ajouter</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {quickSearchResults.map(({ medication }, index) => {
+                      const loc = resolveMedication3DLocation(medication, layout);
+                      const unit = loc ? unitsById[loc.unitId] : undefined;
+                      const zone =
+                        zonesById[medication.zoneId] ??
+                        (unit ? zonesById[unit.zoneId] : undefined);
+                      const badgeText =
+                        loc && unit
+                          ? formatCompact3DLocationBadge(
+                              unit,
+                              loc.compartmentType,
+                              loc.compartmentIndex
+                            )
+                          : medication.emplacementExact;
+
+                      return (
+                        <button
+                          key={medication.id}
+                          type="button"
+                          role="option"
+                          aria-selected={index === 0}
+                          onClick={() => handleSelectQuick3DResult(medication)}
+                          className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-emerald-50/70 active:bg-emerald-100/70 dark:hover:bg-emerald-950/40"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
+                                {medication.nomCommercial}
+                              </span>
+                              {medication.dosage && medication.dosage !== 'Standard' && (
+                                <span className="shrink-0 font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
+                                  {medication.dosage}
+                                </span>
+                              )}
+                            </div>
+                            <p className="truncate text-xs font-medium text-slate-600 dark:text-slate-300">
+                              {medication.dci}
+                            </p>
+                          </div>
+
+                          <span
+                            className="shrink-0 rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap shadow-xs"
+                            style={{
+                              backgroundColor: zone?.couleur ?? '#047857',
+                              color: zone?.couleurTexte ?? '#FFFFFF',
+                            }}
+                          >
+                            {badgeText}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {isFullscreen && (
             <button
               type="button"
-              onClick={handleClear3DSearchAndFocus}
-              aria-label="Effacer et chercher le médicament suivant"
-              data-testid="map3d-quick-search-clear"
-              className="mr-1.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white transition-transform hover:bg-slate-800 active:scale-95 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
+              onClick={exitFullscreen}
+              data-testid="map3d-exit-fullscreen-btn"
+              aria-label="Quitter plein écran"
+              title="Quitter plein écran (Échap)"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-900 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-slate-800 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-100 dark:text-slate-950 dark:hover:bg-white"
             >
-              <X className="h-4 w-4" aria-hidden="true" />
+              <Minimize2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="hidden whitespace-nowrap sm:inline">Quitter plein écran</span>
+              <span className="whitespace-nowrap sm:hidden">Quitter</span>
             </button>
           )}
         </div>
 
-        {/* Instant 5-Result Dropdown */}
-        {showQuickDropdown && (
+        {/* Compact Guidance Banner ("Depuis le comptoir") */}
+        {activeGuidance && (
           <div
-            role="listbox"
-            aria-label="Résultats rapides en 3D"
-            data-testid="map3d-quick-search-dropdown"
-            className="absolute inset-x-0 top-full mt-1.5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-[#131C2B]"
+            role="status"
+            data-testid="map3d-highlight-banner"
+            className="flex flex-col gap-2 rounded-2xl border border-[#047857]/35 bg-white px-3.5 py-2 text-slate-900 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-emerald-500/40 dark:bg-[#131C2B] dark:text-slate-50"
           >
-            {quickSearchResults.length === 0 ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
-                <span>Aucun médicament trouvé pour « {search3dQuery.trim()} »</span>
-                {onAddFallbackMedication && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const q = search3dQuery.trim();
-                      setIsSearchDropdownOpen(false);
-                      search3dInputRef.current?.blur();
-                      onAddFallbackMedication(q, 'general-az');
-                    }}
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#047857] px-2.5 text-xs font-bold text-white hover:bg-[#065F46]"
-                  >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Ajouter</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {quickSearchResults.map(({ medication }, index) => {
-                  const loc = resolveMedication3DLocation(medication, layout);
-                  const unit = loc ? unitsById[loc.unitId] : undefined;
-                  const zone = zonesById[medication.zoneId] ?? (unit ? zonesById[unit.zoneId] : undefined);
-                  const badgeText =
-                    loc && unit
-                      ? formatCompact3DLocationBadge(unit, loc.compartmentType, loc.compartmentIndex)
-                      : medication.emplacementExact;
-
-                  return (
-                    <button
-                      key={medication.id}
-                      type="button"
-                      role="option"
-                      aria-selected={index === 0}
-                      onClick={() => handleSelectQuick3DResult(medication)}
-                      className="flex min-h-[52px] w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-emerald-50/70 active:bg-emerald-100/70 dark:hover:bg-emerald-950/40"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="truncate text-sm font-extrabold text-slate-950 dark:text-white">
-                            {medication.nomCommercial}
-                          </span>
-                          {medication.dosage && medication.dosage !== 'Standard' && (
-                            <span className="shrink-0 font-mono text-xs font-semibold text-slate-500 tabular-nums dark:text-slate-400">
-                              {medication.dosage}
-                            </span>
-                          )}
-                        </div>
-                        <p className="truncate text-xs font-medium text-slate-600 dark:text-slate-300">
-                          {medication.dci}
-                        </p>
-                      </div>
-
-                      <span
-                        className="shrink-0 rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap shadow-xs"
-                        style={{
-                          backgroundColor: zone?.couleur ?? '#047857',
-                          color: zone?.couleurTexte ?? '#FFFFFF',
-                        }}
-                      >
-                        {badgeText}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Compact Guidance Banner ("Depuis le comptoir") */}
-      {activeGuidance && (
-        <div
-          role="status"
-          data-testid="map3d-highlight-banner"
-          className="flex flex-col gap-2 rounded-2xl border border-[#047857]/35 bg-white px-3.5 py-2.5 text-slate-900 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-emerald-500/40 dark:bg-[#131C2B] dark:text-slate-50"
-        >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#047857] dark:bg-emerald-950/70 dark:text-emerald-300">
-              <Navigation className="h-4 w-4" aria-hidden="true" />
-            </span>
-            <p className="min-w-0 flex-1 truncate text-xs font-extrabold sm:text-sm">
-              <span>{activeGuidance.displayName}</span>
-              <span className="mx-1.5 text-[#047857] dark:text-emerald-400" aria-hidden="true">
-                →
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#047857] dark:bg-emerald-950/70 dark:text-emerald-300">
+                <Navigation className="h-4 w-4" aria-hidden="true" />
               </span>
-              <span className="font-mono font-semibold text-slate-700 dark:text-emerald-200">
-                {activeGuidance.route.routeText}
-              </span>
-            </p>
-          </div>
+              <p className="min-w-0 flex-1 truncate text-xs font-extrabold sm:text-sm">
+                <span>{activeGuidance.displayName}</span>
+                <span
+                  className="mx-1.5 text-[#047857] dark:text-emerald-400"
+                  aria-hidden="true"
+                >
+                  →
+                </span>
+                <span className="font-mono font-semibold text-slate-700 dark:text-emerald-200">
+                  {activeGuidance.route.routeText}
+                </span>
+              </p>
+            </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-1.5">
-            {activeGuidance.kind === 'medication' ? (
-              <button
-                type="button"
-                onClick={() => onSelectMedication(activeGuidance.medication)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
-              >
-                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="whitespace-nowrap">Conseil</span>
-              </button>
-            ) : (
-              onAddFallbackMedication && (
+            <div className="flex shrink-0 items-center justify-end gap-1.5">
+              {activeGuidance.kind === 'medication' ? (
                 <button
                   type="button"
-                  onClick={() =>
-                    onAddFallbackMedication(
-                      activeGuidance.fallback.query,
-                      activeGuidance.fallback.zoneId
-                    )
-                  }
+                  onClick={() => onSelectMedication(activeGuidance.medication)}
                   className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
                 >
-                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span className="whitespace-nowrap">Ajouter</span>
+                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="whitespace-nowrap">Conseil</span>
                 </button>
-              )
-            )}
+              ) : (
+                onAddFallbackMedication && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAddFallbackMedication(
+                        activeGuidance.fallback.query,
+                        activeGuidance.fallback.zoneId
+                      )
+                    }
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="whitespace-nowrap">Ajouter</span>
+                  </button>
+                )
+              )}
 
-            <button
-              type="button"
-              onClick={handleClear3DSearchAndFocus}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-            >
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="whitespace-nowrap">Suivant</span>
-            </button>
+              <button
+                type="button"
+                onClick={handleClear3DSearchAndFocus}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+              >
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="whitespace-nowrap">Suivant</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleClearAllGuidance}
-              aria-label="Arrêter le guidage"
-              title="Arrêter le guidage"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
+              <button
+                type="button"
+                onClick={handleClearAllGuidance}
+                aria-label="Arrêter le guidage"
+                title="Arrêter le guidage"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Horizontal Camera Presets Bar */}
-      <div
-        role="toolbar"
-        aria-label="Caméras préréglées de la maquette 3D"
-        className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-1"
-      >
-        <span className="mr-0.5 hidden shrink-0 items-center gap-1 text-xs font-bold text-slate-500 sm:inline-flex dark:text-slate-400">
-          <Camera className="h-3.5 w-3.5" aria-hidden="true" />
-        </span>
-        {CAMERA_PRESETS.map((preset) => {
-          const isActive = activePreset === preset.id;
-          return (
+        {/* Row 2: Orbite | Marcher Mode Toggle + Horizontal Camera / Aisle Shortcuts Bar */}
+        <div className="flex items-center gap-2">
+          {/* Quick Orbite | Marcher Segmented Toggle */}
+          <div
+            role="group"
+            aria-label="Mode de navigation 3D"
+            data-testid="map3d-navigation-toggle"
+            className="inline-flex shrink-0 items-center rounded-xl border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-900"
+          >
             <button
-              key={preset.id}
               type="button"
-              aria-pressed={isActive}
-              onClick={() => handleSelectCameraPreset(preset.id)}
-              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors active:scale-[0.98] ${
-                isActive
-                  ? 'border-slate-950 bg-slate-950 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#131C2B] dark:text-slate-200 dark:hover:bg-slate-800'
+              data-testid="map3d-mode-orbit"
+              aria-pressed={navigationMode === 'orbit'}
+              onClick={() => handleSetNavigationMode('orbit')}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-extrabold transition-colors active:scale-[0.98] ${
+                navigationMode === 'orbit'
+                  ? 'bg-slate-950 text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
               }`}
             >
-              {preset.label}
+              <Orbit className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Orbite</span>
             </button>
-          );
-        })}
+            <button
+              type="button"
+              data-testid="map3d-mode-walk"
+              aria-pressed={navigationMode === 'walk'}
+              onClick={() => handleSetNavigationMode('walk')}
+              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-extrabold transition-colors active:scale-[0.98] ${
+                navigationMode === 'walk'
+                  ? 'bg-[#047857] text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                  : 'text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              <Footprints className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Marcher</span>
+            </button>
+          </div>
+
+          <div
+            role="toolbar"
+            aria-label="Raccourcis de zones et caméras de la maquette 3D"
+            className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
+          >
+            <span className="mr-0.5 hidden shrink-0 items-center gap-1 text-xs font-bold text-slate-500 sm:inline-flex dark:text-slate-400">
+              <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            {CAMERA_PRESETS.map((preset) => {
+              const isActive = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => handleSelectCameraPreset(preset.id)}
+                  className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors active:scale-[0.98] ${
+                    isActive
+                      ? 'border-slate-950 bg-slate-950 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#131C2B] dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Main 3D Viewport Card */}
       <div
-        className="relative overflow-hidden rounded-2xl border border-slate-200 bg-[#F6F7F9] shadow-xs dark:border-slate-800 dark:bg-[#0B111A]"
+        className={
+          isFullscreen
+            ? 'relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#F6F7F9] dark:bg-[#0B111A]'
+            : 'relative overflow-hidden rounded-2xl border border-slate-200 bg-[#F6F7F9] shadow-xs dark:border-slate-800 dark:bg-[#0B111A]'
+        }
         data-active-preset={activePreset}
         data-isolated-aisle={isolatedAisle ?? 'none'}
         data-selected-compartment={selectedCompKey ?? 'none'}
       >
-        {/* Top-Left & Top-Right Compact Static Controls (solid surfaces, zero backdrop-blur over WebGL, 375px safe) */}
-        <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setIsolationEnabled((prev) => !prev);
-            }}
-            aria-pressed={isolationEnabled && focusedUnitIds !== null}
-            className={`pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] ${
-              isolationEnabled && focusedUnitIds !== null
-                ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                : 'border-slate-200 bg-white/95 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100'
-            }`}
-          >
-            {isolationEnabled && focusedUnitIds !== null ? (
-              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
-            ) : (
-              <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-            )}
-            <span className="whitespace-nowrap">
-              {isolationEnabled && focusedUnitIds !== null
-                ? 'Allée isolée'
-                : 'Isolation allée'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenStructureModal}
-            className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100"
-          >
-            <SlidersHorizontal
-              className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
-              aria-hidden="true"
-            />
-            <span className="whitespace-nowrap sm:hidden">Structure</span>
-            <span className="hidden whitespace-nowrap sm:inline">Ajuster structure</span>
-          </button>
-        </div>
-
         {/* Dedicated Empty WebGL Canvas Mount Container + Floating Controls */}
-        <div className="relative">
+        <div className={isFullscreen ? 'relative min-h-0 flex-1' : 'relative'}>
+          {/* Top-Left & Top-Right Compact Static Controls (solid surfaces, zero backdrop-blur over WebGL, 375px safe) */}
+          <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
+            {navigationMode === 'orbit' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsolationEnabled((prev) => !prev);
+                }}
+                aria-pressed={isolationEnabled && focusedUnitIds !== null}
+                className={`pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] ${
+                  isolationEnabled && focusedUnitIds !== null
+                    ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                    : 'border-slate-200 bg-white/95 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100'
+                }`}
+              >
+                {isolationEnabled && focusedUnitIds !== null ? (
+                  <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="whitespace-nowrap">
+                  {isolationEnabled && focusedUnitIds !== null
+                    ? 'Allée isolée'
+                    : 'Isolation allée'}
+                </span>
+              </button>
+            ) : (
+              <div className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-white/95 px-2.5 text-[11px] font-bold text-[#047857] shadow-xs dark:border-emerald-400/40 dark:bg-[#131C2B]/95 dark:text-emerald-300">
+                <Footprints className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="whitespace-nowrap">Visite 1re pers.</span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenStructureModal}
+              className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100"
+            >
+              <SlidersHorizontal
+                className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
+                aria-hidden="true"
+              />
+              <span className="whitespace-nowrap sm:hidden">Structure</span>
+              <span className="hidden whitespace-nowrap sm:inline">Ajuster structure</span>
+            </button>
+          </div>
+
           <div
             ref={canvasMountRef}
             data-testid="pharmacy-3d-canvas-host"
             className={`w-full touch-none overscroll-contain ${
-              selectedUnit
+              isFullscreen
+                ? 'h-full'
+                : selectedUnit
                 ? 'h-[40dvh] min-h-[300px] sm:h-[46dvh] sm:min-h-[340px] sm:max-h-[440px]'
                 : 'h-[56dvh] min-h-[390px] sm:h-[62dvh] sm:max-h-[600px]'
             }`}
           />
 
-          {/* Discreet Right-Side Vertical Floating 4-Button One-Hand Touch Toolbar (>= 44px targets) */}
+          {/* Bottom-Left Semi-Transparent Virtual Touch Joystick (Mode Marche only) */}
+          {navigationMode === 'walk' && !webglError && (
+            <div
+              ref={joystickPadRef}
+              data-testid="map3d-walk-joystick"
+              role="application"
+              aria-label="Joystick de déplacement en mode Marche"
+              onPointerDown={handleJoystickPointerDown}
+              onPointerMove={handleJoystickPointerMove}
+              onPointerUp={handleJoystickPointerEnd}
+              onPointerCancel={handleJoystickPointerEnd}
+              onLostPointerCapture={handleJoystickPointerEnd}
+              onContextMenu={(e) => e.preventDefault()}
+              className="absolute bottom-3 left-3 z-20 flex h-[112px] w-[112px] touch-none select-none items-center justify-center rounded-full border-2 border-white/75 bg-slate-900/35 shadow-md dark:border-emerald-400/55 dark:bg-slate-950/55"
+            >
+              {/* Subtle cardinal direction markers */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1.5 text-[9px] font-extrabold text-white/80"
+              >
+                ▲
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-1.5 text-[9px] font-extrabold text-white/80"
+              >
+                ▼
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute left-2 text-[9px] font-extrabold text-white/80"
+              >
+                ◀
+              </span>
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 text-[9px] font-extrabold text-white/80"
+              >
+                ▶
+              </span>
+
+              {/* Draggable Inner Thumb Knob */}
+              <div
+                ref={joystickKnobRef}
+                className="pointer-events-none flex h-11 w-11 items-center justify-center rounded-full border-2 border-white bg-[#047857]/90 text-white shadow-md will-change-transform dark:border-slate-950 dark:bg-emerald-500/90 dark:text-slate-950"
+              >
+                <Footprints className="h-4 w-4" aria-hidden="true" />
+              </div>
+            </div>
+          )}
+
+          {/* Discreet Right-Side Vertical Floating One-Hand Touch Toolbar (>= 44px targets, includes Plein Écran) */}
           {!webglError && (
             <div
               role="toolbar"
-              aria-label="Contrôles de zoom et caméra 3D"
+              aria-label="Contrôles de zoom, caméra et plein écran 3D"
               data-testid="map3d-zoom-controls"
               className={`absolute right-2.5 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-sm dark:border-slate-700 dark:bg-[#131C2B]/95 ${
                 selectedUnit ? 'bottom-2.5' : 'top-1/2 -translate-y-1/2'
               }`}
             >
-              <button
-                type="button"
-                onClick={() => handleZoomButtonClick(-1)}
-                onPointerDown={(e) => startHoldZoom(-1, e)}
-                onPointerUp={() => stopHoldZoom(true)}
-                onPointerCancel={() => stopHoldZoom(false)}
-                onLostPointerCapture={() => stopHoldZoom(false)}
-                onContextMenu={(e) => e.preventDefault()}
-                aria-label="Zoom avant (maintenir pour zoom continu)"
-                title="Zoom avant (cliquer ou maintenir)"
-                className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleZoomButtonClick(1)}
-                onPointerDown={(e) => startHoldZoom(1, e)}
-                onPointerUp={() => stopHoldZoom(true)}
-                onPointerCancel={() => stopHoldZoom(false)}
-                onLostPointerCapture={() => stopHoldZoom(false)}
-                onContextMenu={(e) => e.preventDefault()}
-                aria-label="Zoom arrière (maintenir pour zoom continu)"
-                title="Zoom arrière (cliquer ou maintenir)"
-                className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
-              >
-                <Minus className="h-4 w-4" aria-hidden="true" />
-              </button>
+              {navigationMode === 'orbit' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleZoomButtonClick(-1)}
+                    onPointerDown={(e) => startHoldZoom(-1, e)}
+                    onPointerUp={() => stopHoldZoom(true)}
+                    onPointerCancel={() => stopHoldZoom(false)}
+                    onLostPointerCapture={() => stopHoldZoom(false)}
+                    onContextMenu={(e) => e.preventDefault()}
+                    aria-label="Zoom avant (maintenir pour zoom continu)"
+                    title="Zoom avant (cliquer ou maintenir)"
+                    className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Plus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleZoomButtonClick(1)}
+                    onPointerDown={(e) => startHoldZoom(1, e)}
+                    onPointerUp={() => stopHoldZoom(true)}
+                    onPointerCancel={() => stopHoldZoom(false)}
+                    onLostPointerCapture={() => stopHoldZoom(false)}
+                    onContextMenu={(e) => e.preventDefault()}
+                    aria-label="Zoom arrière (maintenir pour zoom continu)"
+                    title="Zoom arrière (cliquer ou maintenir)"
+                    className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Minus className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={handleFocusSelected}
-                aria-label="Recentrer face à l'élément sélectionné"
-                title="Focus face-à-face"
+                aria-label={
+                  navigationMode === 'walk'
+                    ? 'Se placer devant l’étagère sélectionnée'
+                    : "Recentrer face à l'élément sélectionné"
+                }
+                title={
+                  navigationMode === 'walk'
+                    ? 'Aller devant la sélection'
+                    : 'Focus face-à-face'
+                }
                 className={`flex h-11 w-11 items-center justify-center border-b border-slate-200 transition-colors dark:border-slate-800 ${
                   selectedCompartment || resolvedHighlight
                     ? 'bg-emerald-50 text-[#047857] hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70'
@@ -2193,12 +3354,39 @@ export function Pharmacy3DMap({
               </button>
               <button
                 type="button"
-                onClick={() => handleSelectCameraPreset('global')}
-                aria-label="Réinitialiser la vue globale"
-                title="Reset — Vue globale"
-                className="flex h-11 w-11 items-center justify-center text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:text-slate-100 dark:hover:bg-slate-800"
+                onClick={handleResetView}
+                aria-label={
+                  navigationMode === 'walk'
+                    ? 'Revenir derrière le comptoir'
+                    : 'Réinitialiser la vue globale'
+                }
+                title={
+                  navigationMode === 'walk'
+                    ? 'Reset — Derrière le comptoir'
+                    : 'Reset — Vue globale'
+                }
+                className="flex h-11 w-11 items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleFullscreen}
+                data-testid="map3d-fullscreen-toggle"
+                aria-pressed={isFullscreen}
+                aria-label={isFullscreen ? 'Quitter plein écran' : 'Passer en plein écran'}
+                title={isFullscreen ? 'Quitter plein écran (Échap)' : 'Plein écran'}
+                className={`flex h-11 w-11 items-center justify-center transition-colors ${
+                  isFullscreen
+                    ? 'bg-[#047857] text-white hover:bg-[#065F46] dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400'
+                    : 'text-slate-800 hover:bg-slate-100 active:bg-slate-200 dark:text-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                )}
               </button>
             </div>
           )}
@@ -2214,14 +3402,32 @@ export function Pharmacy3DMap({
             </div>
           )}
 
-          {/* Subtle Bottom Orientation Hint (hidden when bottom sheet is open) */}
+          {/* Subtle Bottom Orientation Hint (never overlaps joystick or bottom sheet) */}
           {!selectedUnit && !webglError && (
-            <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex justify-center pr-14 sm:pr-0">
+            <div
+              className={`pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex justify-center ${
+                navigationMode === 'walk'
+                  ? 'pl-[124px] pr-14 sm:pl-[124px] sm:pr-14'
+                  : 'pr-14 sm:pr-0'
+              }`}
+            >
               <div className="rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-center text-[11px] font-semibold text-slate-700 shadow-xs dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-300">
-                <span className="sm:hidden">Pivoter · Maintenir +/− · Double-tap : focus</span>
-                <span className="hidden sm:inline">
-                  1 doigt : pivoter · 2 doigts ou +/− maintenu : zoom · Double-tap : focus face-à-face
-                </span>
+                {navigationMode === 'walk' ? (
+                  <>
+                    <span className="sm:hidden">Glisser : regarder · Tap : étagère</span>
+                    <span className="hidden sm:inline">
+                      ZQSD / WASD / Flèches : marcher · Clic-glisser : regarder · Clic : étagère
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="sm:hidden">Pivoter · Maintenir +/− · Double-tap : focus</span>
+                    <span className="hidden sm:inline">
+                      1 doigt : pivoter · 2 doigts ou +/− maintenu : zoom · Double-tap : focus
+                      face-à-face
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -2232,11 +3438,15 @@ export function Pharmacy3DMap({
           <section
             aria-label={`Détails ${selectedUnit.name}`}
             data-testid="map3d-bottom-sheet"
-            className="border-t border-slate-200 bg-white dark:border-slate-700 dark:bg-[#131C2B]"
+            className={`border-t border-slate-200 bg-white dark:border-slate-700 dark:bg-[#131C2B] ${
+              isFullscreen ? 'max-h-[40dvh] shrink-0 overflow-y-auto' : ''
+            }`}
           >
             {/* Colored Top Strip Header */}
             <div
-              className="flex items-start justify-between gap-3 px-4 py-3 text-white"
+              className={`flex items-start justify-between gap-3 px-4 py-3 text-white ${
+                isFullscreen ? 'sticky top-0 z-10' : ''
+              }`}
               style={{
                 backgroundColor: getUnitZoneColor(selectedUnit, zonesById),
                 color: selectedZone?.couleurTexte ?? '#FFFFFF',
@@ -2526,19 +3736,21 @@ export function Pharmacy3DMap({
         )}
       </div>
 
-      {/* Compact Zone Legend Strip below the 3D scene */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-xs font-medium text-slate-600 dark:text-slate-400">
-        {zones.map((z) => (
-          <span key={z.id} className="inline-flex items-center gap-1.5">
-            <span
-              className="inline-block h-2.5 w-2.5 rounded-xs"
-              style={{ backgroundColor: z.couleur }}
-              aria-hidden="true"
-            />
-            <span>{z.nomCourt}</span>
-          </span>
-        ))}
-      </div>
+      {/* Compact Zone Legend Strip below the 3D scene (hidden in fullscreen for max viewport) */}
+      {!isFullscreen && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+          {zones.map((z) => (
+            <span key={z.id} className="inline-flex items-center gap-1.5">
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-xs"
+                style={{ backgroundColor: z.couleur }}
+                aria-hidden="true"
+              />
+              <span>{z.nomCourt}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
