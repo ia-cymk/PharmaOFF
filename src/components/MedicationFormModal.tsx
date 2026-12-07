@@ -537,7 +537,7 @@ export function MedicationFormModal({
             </div>
           )}
 
-          {/* Tactile 9×4 Grid Selector (Colonne 4..1 Left->Right & Étagère 1..9 Top->Bottom) or Standard Shelf Section */}
+          {/* Tactile 9×4 Grid Selector (Colonne 1..4 Left->Right & Étagère 1..9 Top->Bottom) or Standard Shelf Section */}
           {isGridTarget && furniture3dId ? (
             <div
               data-testid="med-form-grid-9x4-selector"
@@ -554,14 +554,14 @@ export function MedicationFormModal({
 
               <div>
                 <span className="mb-1.5 block text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                  Colonne (de droite 1 → gauche 4 face au meuble)
+                  Colonne (de gauche 1 → droite 4 face au meuble)
                 </span>
                 <div
                   role="group"
-                  aria-label="Colonne 1 à 4 de droite à gauche"
+                  aria-label="Colonne 1 à 4 de gauche à droite"
                   className="grid grid-cols-4 gap-1.5"
                 >
-                  {([4, 3, 2, 1] as const).map((col) => {
+                  {([1, 2, 3, 4] as const).map((col) => {
                     const active = colonne === col;
                     return (
                       <button
@@ -578,7 +578,7 @@ export function MedicationFormModal({
                             : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
                         }`}
                       >
-                        {col === 4 ? 'Col. 4 (G)' : col === 1 ? 'Col. 1 (D)' : `Col. ${col}`}
+                        {col === 1 ? 'Col. 1 (G)' : col === 4 ? 'Col. 4 (D)' : `Col. ${col}`}
                       </button>
                     );
                   })}

@@ -562,8 +562,9 @@ export function loadPharmacyData(
     const needsV3Migration = numericLayoutVersion < 3;
     const needsV4Migration = numericLayoutVersion < 4;
     const needsV5Migration = numericLayoutVersion < 5;
+    const needsV6Migration = numericLayoutVersion < 6;
 
-    // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux) and v5 (3× 9×4 grid cabinets)
+    // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux), and v5/v6 (3× 9×4 grid cabinets)
     let migratedZones = zones.map((z) => {
       let nextZone = z;
       if (
@@ -592,7 +593,7 @@ export function loadPharmacyData(
           };
         }
       }
-      if (needsV5Migration && nextZone.id === 'sirops') {
+      if ((needsV5Migration || needsV6Migration) && nextZone.id === 'sirops') {
         const defaultSirops = ZONES.find((dz) => dz.id === 'sirops');
         if (
           defaultSirops &&

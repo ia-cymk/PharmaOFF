@@ -2330,8 +2330,9 @@ export function Pharmacy3DMap({
         const camDist = camera.position.distanceTo(builtUnit.worldCenter);
         const isPriority =
           builtUnit.unitId === selectedUnitId || builtUnit.unitId === pulsingUnitId;
-        const fadeStart = isPriority ? 7.6 : 6.0;
-        const fadeFull = 3.5;
+        const isGridUnit = builtUnit.compartments.some((c) => c.colonne !== undefined);
+        const fadeStart = isGridUnit ? 8.8 : isPriority ? 7.6 : 6.0;
+        const fadeFull = isGridUnit ? 4.8 : 3.5;
         const rawT = THREE.MathUtils.clamp((fadeStart - camDist) / (fadeStart - fadeFull), 0, 1);
         const alpha = rawT * rawT * (3 - 2 * rawT) * 0.94;
 
@@ -2814,14 +2815,18 @@ export function Pharmacy3DMap({
         return;
       }
 
-      if (isDoubleTap && unit) {
-        setIsolationEnabled(true);
-        setIsolatedAisle(unit.aisle);
+      if (unit) {
+        if (isDoubleTap) {
+          setIsolationEnabled(true);
+        }
+        if (isDoubleTap || isolationEnabledRef.current) {
+          setIsolatedAisle(unit.aisle);
+        }
         setActivePreset(getCameraPresetForUnit(unit));
 
         const prevZoom = focusZoomLevelRef.current;
         const nextLevel: 'unit' | 'shelf' =
-          prevZoom && prevZoom.compKey === compKey && prevZoom.level === 'shelf'
+          isDoubleTap && prevZoom && prevZoom.compKey === compKey && prevZoom.level === 'shelf'
             ? 'unit'
             : 'shelf';
         focusZoomLevelRef.current = { compKey, level: nextLevel };
@@ -2832,7 +2837,12 @@ export function Pharmacy3DMap({
           nextLevel === 'unit'
             ? getCameraViewForUnit(unit)
             : builtComp && builtUnit
-            ? computeCompartmentFocusView(unit, builtComp, builtUnit.group, 0.82)
+            ? computeCompartmentFocusView(
+                unit,
+                builtComp,
+                builtUnit.group,
+                builtComp.colonne !== undefined ? 0.88 : 0.85
+              )
             : getCameraViewForUnit(unit);
 
         engine.transition = {
@@ -2844,9 +2854,6 @@ export function Pharmacy3DMap({
           durationMs: CAMERA_GLIDE_MS,
         };
         engine.requestRender();
-      } else if (unit && isolationEnabledRef.current) {
-        setIsolatedAisle(unit.aisle);
-        setActivePreset(getCameraPresetForUnit(unit));
       }
     };
 
@@ -3486,6 +3493,17 @@ export function Pharmacy3DMap({
       setBatchEtagere(index);
       setMoveColonne(resolvedCol);
       setMoveEtagere(index);
+      if (navigationModeRef.current === 'orbit') {
+        focusCompartment(
+          selectedUnit.id,
+          type,
+          index,
+          0.88,
+          CAMERA_GLIDE_MS,
+          undefined,
+          resolvedCol
+        );
+      }
     }
   };
 
@@ -4085,10 +4103,9 @@ export function Pharmacy3DMap({
                   </>
                 ) : (
                   <>
-                    <span className="sm:hidden">Pivoter · Maintenir +/− · Double-tap : focus</span>
+                    <span className="sm:hidden">Pivoter · Maintenir +/− · Tap : case</span>
                     <span className="hidden sm:inline">
-                      1 doigt : pivoter · 2 doigts ou +/− maintenu : zoom · Double-tap : focus
-                      face-à-face
+                      1 doigt : pivoter · 2 doigts ou +/− maintenu : zoom · Tap : focus case
                     </span>
                   </>
                 )}
@@ -4209,7 +4226,7 @@ export function Pharmacy3DMap({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                      Grille 9×4 · Colonne (Droite 1 → Gauche 4) &amp; Étagère (Haut 1 → Bas 9)
+                      Grille 9×4 · Colonne (Gauche 1 → Droite 4) &amp; Étagère (Haut 1 → Bas 9)
                     </span>
                     <div
                       role="group"
@@ -4244,13 +4261,13 @@ export function Pharmacy3DMap({
                     </div>
                   </div>
 
-                  {/* Columns: rendered left-to-right [4, 3, 2, 1] so right-to-left mirrors facing the cabinet */}
+                  {/* Columns: rendered left-to-right [1, 2, 3, 4] matching facing the cabinet */}
                   <div
                     role="group"
-                    aria-label="Colonne 1 à 4 de droite à gauche"
+                    aria-label="Colonne 1 à 4 de gauche à droite"
                     className="grid grid-cols-4 gap-1.5"
                   >
-                    {([4, 3, 2, 1] as const).map((col) => {
+                    {([1, 2, 3, 4] as const).map((col) => {
                       const active = selectedColonne === col;
                       const count =
                         medCountsByCompartment[
@@ -4280,7 +4297,7 @@ export function Pharmacy3DMap({
                           }`}
                         >
                           Col.{col}
-                          {col === 4 ? ' (G)' : col === 1 ? ' (D)' : ''}
+                          {col === 1 ? ' (G)' : col === 4 ? ' (D)' : ''}
                           {count > 0 ? ` (${count})` : ''}
                         </button>
                       );
@@ -4576,14 +4593,14 @@ export function Pharmacy3DMap({
                     <div className="space-y-2">
                       <div>
                         <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                          Colonne (Droite 1 → Gauche 4)
+                          Colonne (Gauche 1 → Droite 4)
                         </span>
                         <div
                           role="group"
-                          aria-label="Colonne 1 à 4 (Droite vers Gauche)"
+                          aria-label="Colonne 1 à 4 (Gauche vers Droite)"
                           className="grid grid-cols-4 gap-1.5"
                         >
-                          {([4, 3, 2, 1] as const).map((col) => {
+                          {([1, 2, 3, 4] as const).map((col) => {
                             const active = batchColonne === col;
                             return (
                               <button
@@ -4598,7 +4615,7 @@ export function Pharmacy3DMap({
                                 }`}
                               >
                                 {col}
-                                {col === 4 ? ' G' : col === 1 ? ' D' : ''}
+                                {col === 1 ? ' G' : col === 4 ? ' D' : ''}
                               </button>
                             );
                           })}
@@ -4719,10 +4736,10 @@ export function Pharmacy3DMap({
                     <div className="space-y-2">
                       <div
                         role="group"
-                        aria-label="Colonne cible 1 à 4 (Droite vers Gauche)"
+                        aria-label="Colonne cible 1 à 4 (Gauche vers Droite)"
                         className="grid grid-cols-4 gap-1.5"
                       >
-                        {([4, 3, 2, 1] as const).map((col) => {
+                        {([1, 2, 3, 4] as const).map((col) => {
                           const active = moveColonne === col;
                           return (
                             <button

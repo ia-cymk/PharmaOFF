@@ -273,7 +273,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     });
 
     const migrated = loadPharmacyData(storage);
-    assert.equal(migrated.layout3d.version, 5);
+    assert.equal(migrated.layout3d.version, 6);
     assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
 
     const rightFace = migrated.layout3d.units.find(
@@ -372,7 +372,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
 
     const migrated = loadPharmacyData(storage);
     assert.equal(migrated.pharmacyName, 'Pharmacie Atlas');
-    assert.equal(migrated.layout3d.version, 5);
+    assert.equal(migrated.layout3d.version, 6);
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'tableaux'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'frigo'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere'));
@@ -510,7 +510,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     }
   });
 
-  it('persists 9x4 colonne, auto-migrates v4->v5 without clearing cache, and imports legacy JSON without colonne safely', () => {
+  it('persists 9x4 colonne, auto-migrates v4->v6 without clearing cache, and imports legacy JSON without colonne safely', () => {
     const storage = createMemoryStorage();
     const state = cloneDefaultData();
     const gridMed = createQuickMedication(
@@ -544,9 +544,9 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
           id: 'custom-atb-v4',
           nomCommercial: 'Mon ATB V4',
           colonne: undefined,
-          sectionEtagere: 'gauche',
+          sectionEtagere: 'droite',
           compartmentIndex: 4,
-          emplacementExact: 'Placard 1-Gauche · Étagère 4 · Gauche',
+          emplacementExact: 'Placard 1-Gauche · Étagère 4 · Droite',
         },
         ...state.medications
           .filter((m) => m.zoneId === 'sirops')
@@ -570,7 +570,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       [PHARMACY_STORAGE_KEY]: JSON.stringify(v4Payload),
     });
     const autoMigrated = loadPharmacyData(v4Storage);
-    assert.equal(autoMigrated.layout3d.version, 5);
+    assert.equal(autoMigrated.layout3d.version, 6);
     assert.equal(
       autoMigrated.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.columnsCount,
       4
@@ -584,7 +584,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       9
     );
     const customV4 = autoMigrated.medications.find((m) => m.id === 'custom-atb-v4')!;
-    // Derived cleanly from legacy sectionEtagere: 'gauche' -> colonne 4
+    // Derived cleanly from legacy sectionEtagere: 'droite' -> colonne 4 (left-to-right)
     assert.equal(customV4.colonne, 4);
 
     // JSON import without colonne on 9x4 grid cabinets succeeds with clean default
@@ -606,7 +606,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
           furniture3dId: 'placard-2-droite-face-droite',
           compartmentType: 'shelf',
           compartmentIndex: 3,
-          sectionEtagere: 'gauche',
+          sectionEtagere: 'droite',
           emplacementExact: 'Placard 2-Droite (Face Droite) · Étagère 3',
         },
       ],

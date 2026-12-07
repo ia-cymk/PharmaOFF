@@ -98,7 +98,7 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 5,
+        version: 6,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
         tableauxShelves,
@@ -165,7 +165,7 @@ export function Layout3DStructureModal({
         {/* Scrollable Body */}
         <div className="space-y-5 overflow-y-auto p-5">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] font-semibold leading-relaxed text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-100">
-            Grille fixe 9×4 (36 cases · Droite 1 → Gauche 4, Haut 1 → Bas 9) sur Placard 1-Gauche,
+            Grille fixe 9×4 (36 cases · Gauche 1 → Droite 4, Haut 1 → Bas 9) sur Placard 1-Gauche,
             Placard 2-Droite (Face Droite) et Face Arrière du Bloc Arrière-Gauche.
           </div>
 

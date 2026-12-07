@@ -69,7 +69,7 @@ export interface Furniture3DUnit {
 }
 
 export interface Pharmacy3DLayoutConfig {
-  version: 1 | 2 | 3 | 4 | 5;
+  version: 1 | 2 | 3 | 4 | 5 | 6;
   parapharmacieDrawers: 4 | 5;
   placardsShelves: 6 | 7;
   tableauxShelves: 4 | 5;
@@ -92,7 +92,7 @@ export interface Resolved3DTarget {
   compartmentType: CompartmentType;
   /** 1-based index (top-to-bottom 1..9 for 9×4 grid cabinets) */
   compartmentIndex: number;
-  /** 1-based column right-to-left (1..4) for 9×4 grid cabinets */
+  /** 1-based column left-to-right (1..4) for 9×4 grid cabinets */
   colonne?: number;
   /** Optional horizontal shelf section (defaults visually to center 'milieu') */
   sectionEtagere?: ShelfSection;
@@ -131,10 +131,10 @@ export function deriveColonneFromLegacy(
   fallback: 1 | 2 | 3 | 4 = 1
 ): 1 | 2 | 3 | 4 {
   const sec = sanitizeShelfSection(section);
-  // Vue de face : 1 = droite, 2 = centre-droite, 3 = centre-gauche, 4 = gauche
-  if (sec === 'droite') return 1;
+  // Vue de face : 1 = tout à gauche, 2 = centre-gauche, 3 = centre-droite, 4 = tout à droite
+  if (sec === 'gauche') return 1;
   if (sec === 'milieu') return 2;
-  if (sec === 'gauche') return 4;
+  if (sec === 'droite') return 4;
   return fallback;
 }
 
@@ -309,7 +309,7 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
 ];
 
 export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
-  version: 5,
+  version: 6,
   parapharmacieDrawers: 5,
   placardsShelves: 7,
   tableauxShelves: 5,
@@ -358,7 +358,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       zoneId: 'sirops',
       visualColor: '#7E22CE',
       sortingRule:
-        'Sirops, Gouttes, Sachets, Suppos, Hygiène · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+        'Sirops, Gouttes, Sachets, Suppos, Hygiène · 9 étagères (haut → bas) × 4 colonnes (gauche → droite)',
       position: { x: -2.15, y: 0, z: 0.78 },
       rotationY: Math.PI,
       dimensions: { width: 2.25, height: 2.62, depth: 0.52 },
@@ -409,7 +409,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       aisle: 'allee-1',
       zoneId: 'atb-az',
       sortingRule:
-        'ATB + Général A–Z · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+        'ATB + Général A–Z · 9 étagères (haut → bas) × 4 colonnes (gauche → droite)',
       position: { x: -4.15, y: 0, z: -3.15 },
       rotationY: Math.PI / 2,
       dimensions: { width: 4.1, height: 2.66, depth: 0.6 },
@@ -472,7 +472,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
       zoneId: 'pommades',
       visualColor: '#B45309',
       sortingRule:
-        'Pommades, ORL, Gynéco, Injectables · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+        'Pommades, ORL, Gynéco, Injectables · 9 étagères (haut → bas) × 4 colonnes (gauche → droite)',
       position: { x: 1.8, y: 0, z: -3.15 },
       rotationY: Math.PI / 2,
       dimensions: { width: 4.1, height: 2.66, depth: 0.6 },
@@ -519,7 +519,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
 
 export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
   return {
-    version: 5,
+    version: 6,
     parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
     placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
     tableauxShelves: DEFAULT_PHARMACY_3D_LAYOUT.tableauxShelves,
@@ -565,7 +565,7 @@ export function applyLayoutStructureParams(
 
   return {
     ...layout,
-    version: 5,
+    version: 6,
     parapharmacieDrawers: nextParaDrawers,
     placardsShelves: nextPlacardShelves,
     tableauxShelves: nextTableauxShelves,
@@ -611,6 +611,15 @@ const LEGACY_PRE_V5_RULES_BY_ID: Record<string, string> = {
     'Sirops, solutions buvables & pédiatrie classés par indication puis A-Z',
 };
 
+const LEGACY_PRE_V6_RULES_BY_ID: Record<string, string> = {
+  'arriere-gauche-arriere':
+    'Sirops, Gouttes, Sachets, Suppos, Hygiène · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+  'placard-1-gauche':
+    'ATB + Général A–Z · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+  'placard-2-droite-face-droite':
+    'Pommades, ORL, Gynéco, Injectables · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
+};
+
 /**
  * Sanitizes a raw persisted/imported 3D layout object, merging cleanly with
  * the architectural blueprint so every required unit always exists and has valid geometry.
@@ -630,6 +639,7 @@ export function sanitizePharmacy3DLayout(
   const isLegacyBeforeV3 = rawVersion < 3;
   const isLegacyBeforeV4 = rawVersion < 4;
   const isLegacyBeforeV5 = rawVersion < 5;
+  const isLegacyBeforeV6 = rawVersion < 6;
   const parapharmacieDrawers: 4 | 5 =
     obj.parapharmacieDrawers === 4 ? 4 : 5;
   const placardsShelves: 6 | 7 =
@@ -709,7 +719,8 @@ export function sanitizePharmacy3DLayout(
       (isLegacyBeforeV4 &&
         baseUnit.id === 'arriere-gauche' &&
         rawRule === LEGACY_PRE_V4_ARRIERE_GAUCHE_RULE) ||
-      (isLegacyBeforeV5 && LEGACY_PRE_V5_RULES_BY_ID[baseUnit.id] === rawRule)
+      (isLegacyBeforeV5 && LEGACY_PRE_V5_RULES_BY_ID[baseUnit.id] === rawRule) ||
+      (isLegacyBeforeV6 && LEGACY_PRE_V6_RULES_BY_ID[baseUnit.id] === rawRule)
         ? baseUnit.sortingRule
         : rawRule;
 
@@ -757,7 +768,7 @@ export function sanitizePharmacy3DLayout(
   });
 
   return {
-    version: 5,
+    version: 6,
     parapharmacieDrawers,
     placardsShelves,
     tableauxShelves,

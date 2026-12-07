@@ -29,7 +29,7 @@ export interface BuiltCompartment {
   unitType: Furniture3DType;
   compartmentType: CompartmentType;
   compartmentIndex: number;
-  /** 1-based column (1..4 right-to-left) for 9×4 grid cabinets */
+  /** 1-based column (1..4 left-to-right when facing cabinet) for 9×4 grid cabinets */
   colonne?: number;
   hitMesh: THREE.Mesh;
   visualMaterial: THREE.MeshStandardMaterial;
@@ -2452,7 +2452,7 @@ export function buildPharmacy3DScene(params: {
 
         if (isGridCab) {
           // 9×4 Grid Cabinets (36 clickable cells): 3 internal vertical dividers + 9 top-to-bottom shelves
-          // Columns 1..4 ordered RIGHT-TO-LEFT when facing the cabinet (+X = Col 1 .. -X = Col 4)
+          // Columns 1..4 ordered LEFT-TO-RIGHT when facing the cabinet (-X = Col 1 .. +X = Col 4)
           const dividerThick = 0.026;
           const colCount = GRID_9X4_COLUMNS;
           const colWidth = (innerW - (colCount - 1) * dividerThick) / colCount;
@@ -2475,10 +2475,10 @@ export function buildPharmacy3DScene(params: {
             unitGroup.add(divider);
           }
 
-          // Numeric column markers 1..4 along top cornice front edge (1 right -> 4 left)
+          // Numeric column markers 1..4 along top cornice lower edge (1 left -> 4 right)
           for (let colIdx = 1; colIdx <= colCount; colIdx++) {
-            const colX = (2.5 - colIdx) * colStep;
-            addSideLevelBadge(colIdx, colX, H - headerH + 0.04, D / 2 + 0.026);
+            const colX = (colIdx - 2.5) * colStep;
+            addSideLevelBadge(colIdx, colX, H - headerH + 0.012, D / 2 + 0.026);
           }
 
           const boardThickness = 0.022;
@@ -2530,7 +2530,7 @@ export function buildPharmacy3DScene(params: {
             const bayCenterY = slotCenterY + boardThickness * 0.25;
 
             for (let colIdx = 1; colIdx <= colCount; colIdx++) {
-              const colX = (2.5 - colIdx) * colStep;
+              const colX = (colIdx - 2.5) * colStep;
               const cellKey = makeCompartmentKey(unit.id, 'shelf', shelfIdx, colIdx);
               const cellCount = medsDensityByCompartment[cellKey]?.total ?? 0;
               const hasMeds = cellCount > 0;
