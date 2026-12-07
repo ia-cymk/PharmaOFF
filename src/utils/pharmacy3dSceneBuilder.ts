@@ -32,12 +32,30 @@ export interface BuiltCompartment {
   hasMeds: boolean;
 }
 
+export interface SmartWallSegment {
+  id: string;
+  isLeftBackroom: boolean;
+  isPartition: boolean;
+  planePoint: THREE.Vector3;
+  inwardNormal: THREE.Vector3;
+  worldBox: THREE.Box3;
+  materials: THREE.MeshStandardMaterial[];
+  edgeMaterials: THREE.LineBasicMaterial[];
+  meshes: THREE.Mesh[];
+  currentOpacity: number;
+  targetOpacity: number;
+}
+
 export interface BuiltFurnitureUnit {
   unitId: string;
   aisle: AisleId;
   group: THREE.Group;
+  worldCenter: THREE.Vector3;
   structuralMaterials: THREE.Material[];
   edgeMaterials: THREE.LineBasicMaterial[];
+  contactShadowMaterial: THREE.MeshBasicMaterial | null;
+  levelBadgeMaterials: THREE.MeshBasicMaterial[];
+  levelBadgeGroup: THREE.Group | null;
   compartments: BuiltCompartment[];
 }
 
@@ -46,8 +64,7 @@ export interface BuiltPharmacyScene {
   unitsById: Map<string, BuiltFurnitureUnit>;
   compartmentsByKey: Map<string, BuiltCompartment>;
   interactables: THREE.Mesh[];
-  leftWallMaterials: THREE.Material[];
-  leftWallEdgeMaterials: THREE.LineBasicMaterial[];
+  smartWalls: SmartWallSegment[];
   dispose: () => void;
 }
 
@@ -59,6 +76,20 @@ export function makeCompartmentKey(
   return `${unitId}:${compartmentType}:${compartmentIndex}`;
 }
 
+function configureCrispCanvasTexture(
+  canvas: HTMLCanvasElement,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.max(1, maxAnisotropy);
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createSkyGradientTexture(isDark: boolean): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
@@ -66,15 +97,17 @@ export function createSkyGradientTexture(isDark: boolean): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
   if (isDark) {
-    grad.addColorStop(0.0, '#070E1B');
-    grad.addColorStop(0.45, '#0F1A2E');
-    grad.addColorStop(0.82, '#17253D');
-    grad.addColorStop(1.0, '#1C2C47');
+    // Deep crisp obsidian-navy (#0B111A) without dull gray wash
+    grad.addColorStop(0.0, '#070C14');
+    grad.addColorStop(0.45, '#0B111A');
+    grad.addColorStop(0.85, '#0E1624');
+    grad.addColorStop(1.0, '#0B111A');
   } else {
-    grad.addColorStop(0.0, '#B9C8DA');
-    grad.addColorStop(0.42, '#D3DEE9');
-    grad.addColorStop(0.78, '#E4ECF4');
-    grad.addColorStop(1.0, '#DCE5EF');
+    // Clean architectural light studio (#F6F7F9)
+    grad.addColorStop(0.0, '#E9EEF4');
+    grad.addColorStop(0.42, '#F2F4F7');
+    grad.addColorStop(0.78, '#F6F7F9');
+    grad.addColorStop(1.0, '#F6F7F9');
   }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 512);
@@ -86,17 +119,36 @@ export function createSkyGradientTexture(isDark: boolean): THREE.CanvasTexture {
 
 function createContactShadowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(64, 64, 18, 64, 64, 62);
-  grad.addColorStop(0.0, 'rgba(15, 23, 42, 0.72)');
-  grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.36)');
-  grad.addColorStop(1.0, 'rgba(15, 23, 42, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.clearRect(0, 0, 256, 256);
+
+  // Layered soft rounded-rect ambient occlusion shadow so rectangular furniture
+  // bases are grounded evenly along corners and edges
+  const layers: Array<{ inset: number; radius: number; alpha: number }> = [
+    { inset: 10, radius: 34, alpha: 0.05 },
+    { inset: 18, radius: 28, alpha: 0.09 },
+    { inset: 26, radius: 22, alpha: 0.14 },
+    { inset: 34, radius: 16, alpha: 0.2 },
+    { inset: 42, radius: 12, alpha: 0.28 },
+    { inset: 48, radius: 8, alpha: 0.36 },
+  ];
+
+  for (const layer of layers) {
+    const s = 256 - layer.inset * 2;
+    ctx.beginPath();
+    ctx.roundRect(layer.inset, layer.inset, s, s, layer.radius);
+    ctx.fillStyle = `rgba(2, 6, 23, ${layer.alpha})`;
+    ctx.fill();
+  }
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
   return tex;
 }
 
@@ -109,8 +161,8 @@ function createArchitecturalFloorTexture(
   canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  // Architectural concrete-gray base so white furniture stands out with strong contrast
-  ctx.fillStyle = isDark ? '#141E30' : '#B8C5D4';
+  // Architectural matte terrazzo-slate floor tuned for high contrast in Light (#F6F7F9) & Dark (#0B111A)
+  ctx.fillStyle = isDark ? '#111A28' : '#D5DDE7';
   ctx.fillRect(0, 0, 512, 512);
 
   // Subtle architectural tile checkerboard tonal variation
@@ -118,14 +170,14 @@ function createArchitecturalFloorTexture(
   for (let row = 0; row < 4; row++) {
     for (let col = 0; col < 4; col++) {
       if ((row + col) % 2 === 0) {
-        ctx.fillStyle = isDark ? 'rgba(255,255,255,0.032)' : 'rgba(15,23,42,0.055)';
+        ctx.fillStyle = isDark ? 'rgba(255,255,255,0.028)' : 'rgba(15,23,42,0.036)';
         ctx.fillRect(col * tileSize, row * tileSize, tileSize, tileSize);
       }
     }
   }
 
-  // Deterministic subtle concrete micro-grain for tactile realism
-  ctx.fillStyle = isDark ? 'rgba(255,255,255,0.025)' : 'rgba(30,41,59,0.05)';
+  // Deterministic subtle stone micro-grain for tactile realism
+  ctx.fillStyle = isDark ? 'rgba(255,255,255,0.022)' : 'rgba(30,41,59,0.04)';
   for (let i = 0; i < 420; i++) {
     const x = (i * 197 + 31) % 512;
     const y = (i * 353 + 73) % 512;
@@ -134,7 +186,7 @@ function createArchitecturalFloorTexture(
   }
 
   // Crisp architectural tile grout lines
-  ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(51,65,85,0.34)';
+  ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(51,65,85,0.24)';
   ctx.lineWidth = 2;
   for (let i = 0; i <= 512; i += tileSize) {
     ctx.beginPath();
@@ -149,7 +201,7 @@ function createArchitecturalFloorTexture(
   }
 
   // Faint secondary sub-grid lines for architectural scale precision
-  ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.08)' : 'rgba(51,65,85,0.13)';
+  ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.07)' : 'rgba(51,65,85,0.10)';
   ctx.lineWidth = 1;
   for (let i = tileSize / 2; i < 512; i += tileSize) {
     ctx.beginPath();
@@ -163,12 +215,10 @@ function createArchitecturalFloorTexture(
     ctx.stroke();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = configureCrispCanvasTexture(canvas, maxAnisotropy);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(9, 8.5);
-  tex.anisotropy = maxAnisotropy;
   return tex;
 }
 
@@ -178,21 +228,22 @@ function createFloorPlaqueTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 160;
+  canvas.width = 1024;
+  canvas.height = 320;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, 512, 160);
 
   // Rounded architectural floor badge
   const pad = 8;
   const r = 24;
-  const w = canvas.width - pad * 2;
-  const h = canvas.height - pad * 2;
+  const w = 512 - pad * 2;
+  const h = 160 - pad * 2;
 
   ctx.beginPath();
   ctx.roundRect(pad, pad, w, h, r);
-  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)';
+  ctx.fillStyle = isDark ? 'rgba(13, 21, 34, 0.94)' : 'rgba(255, 255, 255, 0.96)';
   ctx.fill();
 
   ctx.lineWidth = 5;
@@ -212,18 +263,15 @@ function createFloorPlaqueTexture(
 
   ctx.font = '800 40px "Plus Jakarta Sans", system-ui, sans-serif';
   ctx.fillStyle = isDark ? '#F8FAFC' : '#0F172A';
-  ctx.fillText(mainText, canvas.width / 2 + 6, marker.subtext ? 62 : 82);
+  ctx.fillText(mainText, 256 + 6, marker.subtext ? 62 : 82);
 
   if (marker.subtext) {
     ctx.font = '600 24px "Plus Jakarta Sans", system-ui, sans-serif';
     ctx.fillStyle = isDark ? '#94A3B8' : '#475569';
-    ctx.fillText(marker.subtext, canvas.width / 2 + 6, 114);
+    ctx.fillText(marker.subtext, 256 + 6, 114);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createUnitHeaderTexture(
@@ -233,33 +281,33 @@ function createUnitHeaderTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 128;
+  canvas.width = 1536;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
   ctx.fillStyle = accentHex;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, 768, 128);
 
-  // Subtle top highlight stripe
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(0, 0, canvas.width, 8);
+  // Subtle top highlight & crisp bottom divider
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.fillRect(0, 0, 768, 7);
+  ctx.fillStyle = 'rgba(0,0,0,0.16)';
+  ctx.fillRect(0, 122, 768, 6);
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 44px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(title, canvas.width / 2, subtitle ? 48 : 66, canvas.width - 40);
+  ctx.font = '800 46px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, 384, subtitle ? 47 : 65, 720);
 
   if (subtitle) {
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.font = '600 28px "Plus Jakarta Sans", system-ui, sans-serif';
-    ctx.fillText(subtitle, canvas.width / 2, 95, canvas.width - 40);
+    ctx.fillText(subtitle, 384, 95, 720);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createNumberBadgeTexture(
@@ -268,9 +316,10 @@ function createNumberBadgeTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
+  canvas.width = 512;
+  canvas.height = 192;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.beginPath();
@@ -282,22 +331,51 @@ function createNumberBadgeTexture(
   ctx.stroke();
 
   ctx.fillStyle = '#0F172A';
-  ctx.font = '800 36px "IBM Plex Mono", monospace';
+  ctx.font = '800 38px "IBM Plex Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(label, 128, 50, 224);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
+}
+
+function createLevelIndexBadgeTexture(
+  levelNum: number,
+  isDark: boolean,
+  maxAnisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Discreet rounded square level marker for cabinet vertical stiles
+  ctx.beginPath();
+  ctx.roundRect(12, 12, 104, 104, 24);
+  ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.96)';
+  ctx.fill();
+
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.68)' : 'rgba(51, 65, 85, 0.42)';
+  ctx.stroke();
+
+  ctx.fillStyle = isDark ? '#F8FAFC' : '#0F172A';
+  ctx.font = '800 62px "IBM Plex Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(levelNum), 64, 67);
+
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createPharmacyCrossTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
   ctx.clearRect(0, 0, 256, 256);
 
@@ -317,10 +395,7 @@ function createPharmacyCrossTexture(maxAnisotropy: number): THREE.CanvasTexture 
   ctx.roundRect(54, 102, 148, 52, 10);
   ctx.fill();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createTableauxHeaderTexture(
@@ -329,21 +404,22 @@ function createTableauxHeaderTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 144;
+  canvas.width = 1536;
+  canvas.height = 288;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
-  const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+  const grad = ctx.createLinearGradient(0, 0, 768, 144);
   grad.addColorStop(0, '#DC2626');
   grad.addColorStop(1, '#991B1B');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, 768, 144);
 
   // Subtle top highlight & bottom bordeaux trim
-  ctx.fillStyle = 'rgba(255,255,255,0.2)';
-  ctx.fillRect(0, 0, canvas.width, 8);
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fillRect(0, canvas.height - 8, canvas.width, 8);
+  ctx.fillStyle = 'rgba(255,255,255,0.22)';
+  ctx.fillRect(0, 0, 768, 8);
+  ctx.fillStyle = 'rgba(0,0,0,0.24)';
+  ctx.fillRect(0, 136, 768, 8);
 
   // Left circular padlock badge
   const cx = 76;
@@ -377,24 +453,22 @@ function createTableauxHeaderTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(title, canvas.width / 2 + 28, 52, canvas.width - 170);
+  ctx.font = '800 44px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, 384 + 28, 52, 598);
 
-  ctx.fillStyle = 'rgba(254, 226, 226, 0.94)';
+  ctx.fillStyle = 'rgba(254, 226, 226, 0.95)';
   ctx.font = '700 26px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(subtitle || 'Zone réglementée · Registre', canvas.width / 2 + 28, 102, canvas.width - 170);
+  ctx.fillText(subtitle || 'Zone réglementée · Registre', 384 + 28, 102, 598);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createPadlockBadgeTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
   ctx.clearRect(0, 0, 256, 256);
 
@@ -433,10 +507,7 @@ function createPadlockBadgeTexture(maxAnisotropy: number): THREE.CanvasTexture {
   ctx.textBaseline = 'middle';
   ctx.fillText('TABLEAUX', 128, 212);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function createFridgeHeaderTexture(
@@ -444,20 +515,21 @@ function createFridgeHeaderTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 768;
-  canvas.height = 144;
+  canvas.width = 1536;
+  canvas.height = 288;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
-  const grad = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  const grad = ctx.createLinearGradient(0, 0, 768, 0);
   grad.addColorStop(0, '#0284C7');
   grad.addColorStop(0.65, '#0EA5E9');
   grad.addColorStop(1, '#0369A1');
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, 768, 144);
 
   // Top ice-blue sheen
-  ctx.fillStyle = 'rgba(224, 242, 254, 0.32)';
-  ctx.fillRect(0, 0, canvas.width, 8);
+  ctx.fillStyle = 'rgba(224, 242, 254, 0.34)';
+  ctx.fillRect(0, 0, 768, 8);
 
   // Snowflake emblem on left
   const sx = 72;
@@ -482,7 +554,7 @@ function createFridgeHeaderTexture(
 
   // Digital temperature display box on right (+4.2 °C)
   ctx.beginPath();
-  ctx.roundRect(canvas.width - 178, 30, 152, 84, 14);
+  ctx.roundRect(768 - 178, 30, 152, 84, 14);
   ctx.fillStyle = '#0B192C';
   ctx.fill();
   ctx.lineWidth = 4;
@@ -493,24 +565,21 @@ function createFridgeHeaderTexture(
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#38BDF8';
   ctx.font = '800 36px "IBM Plex Mono", monospace';
-  ctx.fillText('4.2°C', canvas.width - 102, 64);
+  ctx.fillText('4.2°C', 768 - 102, 64);
   ctx.fillStyle = '#BAE6FD';
   ctx.font = '700 18px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('2 – 8 °C', canvas.width - 102, 98);
+  ctx.fillText('2 – 8 °C', 768 - 102, 98);
 
   // Center title & subtitle
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = '800 42px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText(title, canvas.width / 2 - 22, 54, canvas.width - 320);
+  ctx.font = '800 44px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, 384 - 22, 54, 448);
 
   ctx.fillStyle = '#E0F2FE';
   ctx.font = '700 24px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('Chaîne du froid · Médical', canvas.width / 2 - 22, 102, canvas.width - 320);
+  ctx.fillText('Chaîne du froid · Médical', 384 - 22, 102, 448);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 function addArchitecturalEdges(
@@ -662,81 +731,106 @@ export function buildPharmacy3DScene(params: {
     root.add(borderLine);
   }
 
-  // Low architectural perimeter wall curbs (non-obstructive cutaway style)
-  const wallMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: isDark ? 0x263449 : 0xdfe7f0,
-      roughness: 0.84,
-      metalness: 0.04,
-    })
-  );
-  const wallCapMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: isDark ? 0x3b4d68 : 0x94a3b8,
-      roughness: 0.5,
-      metalness: 0.14,
-    })
-  );
-
-  // Separate material pair for the stepped backroom left wall & stub so they can turn semi-transparent
-  // automatically when inspecting Tableaux & Frigo
-  const leftWallMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: isDark ? 0x263449 : 0xdfe7f0,
-      roughness: 0.84,
-      metalness: 0.04,
-    })
-  );
-  const leftWallCapMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: isDark ? 0x3b4d68 : 0x94a3b8,
-      roughness: 0.5,
-      metalness: 0.14,
-    })
-  );
-  const leftWallMaterials: THREE.Material[] = [leftWallMat, leftWallCapMat];
-  const leftWallEdgeMaterials: THREE.LineBasicMaterial[] = [];
-
+  // Smart "dollhouse" perimeter walls: each segment has dedicated materials & inward normal
+  // so any exterior wall sitting between the camera and the pharmacy smoothly turns translucent (~0.08)
   const wallSpecs: Array<{
+    id: string;
     x: number;
     z: number;
     w: number;
     h: number;
     d: number;
+    inwardNormal: [number, number, number];
     isLeftBackroom?: boolean;
+    isPartition?: boolean;
   }> = [
     // Back wall spanning behind Tableaux & Frigo + Allées 1, 2, 3
-    { x: -1.26, z: -5.58, w: 11.1, h: 0.55, d: 0.18 },
+    { id: 'wall-back', x: -1.26, z: -5.58, w: 11.1, h: 0.55, d: 0.18, inwardNormal: [0, 0, 1] },
     // Front left wall behind Parapharmacie
-    { x: -5.85, z: 3.025, w: 0.18, h: 0.55, d: 4.95 },
+    { id: 'wall-front-left', x: -5.85, z: 3.025, w: 0.18, h: 0.55, d: 4.95, inwardNormal: [1, 0, 0] },
     // Stepped backroom left wall behind Tableaux & Frigo (leaves a clean 1.34m corridor)
-    { x: -6.72, z: -2.52, w: 0.18, h: 0.55, d: 6.3, isLeftBackroom: true },
+    {
+      id: 'wall-backroom-left',
+      x: -6.72,
+      z: -2.52,
+      w: 0.18,
+      h: 0.55,
+      d: 6.3,
+      inwardNormal: [1, 0, 0],
+      isLeftBackroom: true,
+    },
     // Right wall bounding Allée 3
-    { x: 4.2, z: -1.8, w: 0.18, h: 0.55, d: 7.7 },
+    { id: 'wall-right', x: 4.2, z: -1.8, w: 0.18, h: 0.55, d: 7.7, inwardNormal: [-1, 0, 0] },
     // Low separation stub connecting stepped left wall to Allée 1 front behind Parapharmacie
-    { x: -5.01, z: 0.55, w: 3.42, h: 0.42, d: 0.16, isLeftBackroom: true },
+    {
+      id: 'wall-partition-stub',
+      x: -5.01,
+      z: 0.55,
+      w: 3.42,
+      h: 0.42,
+      d: 0.16,
+      inwardNormal: [0, 0, -1],
+      isLeftBackroom: true,
+      isPartition: true,
+    },
   ];
 
-  const shellEdgeMaterials: THREE.LineBasicMaterial[] = [];
+  const smartWalls: SmartWallSegment[] = [];
   for (const w of wallSpecs) {
+    const segWallMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: isDark ? 0x1e2b3e : 0xe4eaf1,
+        roughness: 0.82,
+        metalness: 0.04,
+      })
+    );
+    const segCapMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: isDark ? 0x334560 : 0x9aa8ba,
+        roughness: 0.48,
+        metalness: 0.15,
+      })
+    );
+    const segEdgeMaterials: THREE.LineBasicMaterial[] = [];
+
     const geo = trackGeo(new THREE.BoxGeometry(w.w, w.h, w.d));
-    const mesh = new THREE.Mesh(geo, w.isLeftBackroom ? leftWallMat : wallMat);
+    const mesh = new THREE.Mesh(geo, segWallMat);
     mesh.position.set(w.x, w.h / 2, w.z);
     mesh.receiveShadow = enableShadows;
     mesh.castShadow = enableShadows;
     addArchitecturalEdges(
       mesh,
       isDark ? 0x64748b : 0x475569,
-      0.58,
-      w.isLeftBackroom ? leftWallEdgeMaterials : shellEdgeMaterials,
+      0.56,
+      segEdgeMaterials,
       geometriesToDispose
     );
     root.add(mesh);
 
     const capGeo = trackGeo(new THREE.BoxGeometry(w.w + 0.04, 0.04, w.d + 0.04));
-    const cap = new THREE.Mesh(capGeo, w.isLeftBackroom ? leftWallCapMat : wallCapMat);
+    const cap = new THREE.Mesh(capGeo, segCapMat);
     cap.position.set(w.x, w.h + 0.02, w.z);
     root.add(cap);
+
+    // Slightly expanded world box for clean line-of-sight intersection tests
+    const worldBox = new THREE.Box3(
+      new THREE.Vector3(w.x - w.w / 2 - 0.08, 0, w.z - w.d / 2 - 0.08),
+      new THREE.Vector3(w.x + w.w / 2 + 0.08, w.h + 0.12, w.z + w.d / 2 + 0.08)
+    );
+
+    smartWalls.push({
+      id: w.id,
+      isLeftBackroom: Boolean(w.isLeftBackroom),
+      isPartition: Boolean(w.isPartition),
+      planePoint: new THREE.Vector3(w.x, w.h / 2, w.z),
+      inwardNormal: new THREE.Vector3(...w.inwardNormal).normalize(),
+      worldBox,
+      materials: [segWallMat, segCapMat],
+      edgeMaterials: segEdgeMaterials,
+      meshes: [mesh, cap],
+      currentOpacity: 1,
+      targetOpacity: 1,
+    });
   }
 
   // Central passage ("Entrée arrière") architectural portal jambs framing the doorway
@@ -811,8 +905,17 @@ export function buildPharmacy3DScene(params: {
     root.add(mesh);
   }
 
-  // Shared geometries & contact shadow texture
+  // Shared geometries, contact shadow texture & cached discreet level badge textures (1..7)
   const contactShadowTex = trackTex(createContactShadowTexture());
+  const levelBadgeGeo = trackGeo(new THREE.PlaneGeometry(0.068, 0.068));
+  const levelBadgeTexCache = new Map<number, THREE.CanvasTexture>();
+  const getLevelBadgeTex = (levelNum: number): THREE.CanvasTexture => {
+    const existing = levelBadgeTexCache.get(levelNum);
+    if (existing) return existing;
+    const tex = trackTex(createLevelIndexBadgeTexture(levelNum, isDark, maxAnisotropy));
+    levelBadgeTexCache.set(levelNum, tex);
+    return tex;
+  };
   const handleBarGeo = trackGeo(new THREE.BoxGeometry(0.28, 0.024, 0.022));
   const handlePostGeo = trackGeo(new THREE.BoxGeometry(0.022, 0.02, 0.022));
   const boxPropGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.11, 0.12));
@@ -861,7 +964,31 @@ export function buildPharmacy3DScene(params: {
 
     const structuralMaterials: THREE.Material[] = [];
     const edgeMaterials: THREE.LineBasicMaterial[] = [];
+    const levelBadgeMaterials: THREE.MeshBasicMaterial[] = [];
     const compartments: BuiltCompartment[] = [];
+
+    const levelBadgeGroup = new THREE.Group();
+    levelBadgeGroup.visible = false;
+    unitGroup.add(levelBadgeGroup);
+
+    const addSideLevelBadge = (levelNum: number, x: number, y: number, z: number) => {
+      const mat = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: getLevelBadgeTex(levelNum),
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      );
+      levelBadgeMaterials.push(mat);
+      const badge = new THREE.Mesh(levelBadgeGeo, mat);
+      badge.position.set(x, y, z);
+      badge.renderOrder = 8;
+      levelBadgeGroup.add(badge);
+    };
 
     const zoneHex = getUnitZoneColor(unit, zonesById);
     const zoneColor = new THREE.Color(zoneHex);
@@ -871,47 +998,51 @@ export function buildPharmacy3DScene(params: {
     // Crisp slate-blue architectural contour color
     const edgeColorHex = isDark ? 0x64748b : 0x475569;
 
-    // Grounded soft contact shadow directly beneath each furniture plinth
+    // Grounded soft ambient-occlusion contact shadow directly beneath each furniture plinth
     const contactShadowMat = trackMat(
       new THREE.MeshBasicMaterial({
         map: contactShadowTex,
         transparent: true,
-        opacity: isDark ? 0.46 : 0.28,
+        opacity: isDark ? 0.62 : 0.42,
         depthWrite: false,
       })
     );
-    structuralMaterials.push(contactShadowMat);
     const contactShadow = new THREE.Mesh(
-      trackGeo(new THREE.PlaneGeometry(W + 0.36, D + 0.36)),
+      trackGeo(new THREE.PlaneGeometry(W + 0.44, D + 0.44)),
       contactShadowMat
     );
     contactShadow.rotation.x = -Math.PI / 2;
     contactShadow.position.set(0, 0.004, 0);
+    contactShadow.renderOrder = 1;
     unitGroup.add(contactShadow);
 
     const isGlassShelfCab = unit.type === 'parapharmacy' || unit.type === 'back_block';
 
+    // Satin architectural carcass & shelves
     const bodyMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x293548 : isGlassShelfCab || unit.type === 'counter' ? 0xffffff : 0xf8fafc,
-        roughness: 0.62,
+        color: isDark ? 0x2f3e56 : isGlassShelfCab || unit.type === 'counter' ? 0xffffff : 0xf9fbfd,
+        roughness: 0.56,
         metalness: 0.05,
+        envMapIntensity: isDark ? 0.65 : 0.85,
       })
     );
     structuralMaterials.push(bodyMat);
 
+    // Deeper cabinet back panel than the shelves so every horizontal tier reads immediately
     const innerBackMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x1b2638 : isGlassShelfCab ? 0xf1f5f9 : 0xe2e8f0,
-        roughness: 0.85,
+        color: isDark ? 0x131c2b : isGlassShelfCab ? 0xdbe3ee : 0xcbd5e1,
+        roughness: 0.88,
         metalness: 0.02,
+        envMapIntensity: 0.35,
       })
     );
     structuralMaterials.push(innerBackMat);
 
     const plinthMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x0b1120 : 0x334155,
+        color: isDark ? 0x090e18 : 0x334155,
         roughness: 0.82,
         metalness: 0.12,
       })
@@ -921,7 +1052,7 @@ export function buildPharmacy3DScene(params: {
     // Recessed dark shadow-gap material between stacked green drawers
     const darkRevealMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x090f1a : 0x1e293b,
+        color: isDark ? 0x070c14 : 0x1e293b,
         roughness: 0.9,
         metalness: 0.05,
       })
@@ -937,12 +1068,13 @@ export function buildPharmacy3DScene(params: {
     );
     structuralMaterials.push(accentMat);
 
-    // Chromed metallic handles with clear reflection under RoomEnvironment
+    // Chromed metallic handles catching soft reflections from RoomEnvironment
     const handleMat = trackMat(
       new THREE.MeshStandardMaterial({
         color: 0xf8fafc,
-        roughness: 0.14,
-        metalness: 0.94,
+        roughness: 0.12,
+        metalness: 0.96,
+        envMapIntensity: isDark ? 1.35 : 1.45,
       })
     );
     structuralMaterials.push(handleMat);
@@ -1616,6 +1748,9 @@ export function buildPharmacy3DScene(params: {
           }
         }
 
+        // Discreet shelf number on the left vertical stile (revealed when zoomed in)
+        addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.024);
+
         registerCompartment({
           compartmentType: 'shelf',
           compartmentIndex: shelfIdx,
@@ -1899,6 +2034,9 @@ export function buildPharmacy3DScene(params: {
           }
         }
 
+        // Discreet clayette number on the left door stile (revealed when zoomed in)
+        addSideLevelBadge(clayetteIdx, -W / 2 + 0.038, slotCenterY, D / 2 + 0.042);
+
         registerCompartment({
           compartmentType: 'shelf',
           compartmentIndex: clayetteIdx,
@@ -1927,6 +2065,7 @@ export function buildPharmacy3DScene(params: {
           roughness: 0.24,
           metalness: 0.15,
           clearcoat: 0.65,
+          envMapIntensity: 1.15,
         })
       );
       structuralMaterials.push(doorFrameMat);
@@ -1960,16 +2099,18 @@ export function buildPharmacy3DScene(params: {
       addArchitecturalEdges(rightDoorStile, 0x0284c7, 0.55, edgeMaterials, geometriesToDispose);
       unitGroup.add(rightDoorStile);
 
-      // Subtle translucent medical glass door pane (clearcoat, no transmission pass, depthWrite: false)
+      // Translucent glazed medical glass door pane with soft RoomEnvironment reflections
       const doorGlassMat = trackMat(
         new THREE.MeshPhysicalMaterial({
           color: isDark ? 0xbae6fd : 0xe0f2fe,
-          roughness: 0.06,
-          metalness: 0.08,
+          roughness: 0.05,
+          metalness: 0.12,
+          reflectivity: 0.95,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.05,
+          clearcoatRoughness: 0.04,
+          envMapIntensity: isDark ? 1.45 : 1.65,
           transparent: true,
-          opacity: isDark ? 0.14 : 0.16,
+          opacity: isDark ? 0.17 : 0.2,
           depthWrite: false,
         })
       );
@@ -2214,17 +2355,19 @@ export function buildPharmacy3DScene(params: {
         const totalShelvesH = shelvesEndY - shelvesStartY;
         const shelfSlotH = totalShelvesH / shelvesCount;
 
-        // Blue-tinted translucent architectural glass material (glossy clearcoat, no heavy transmission pass)
+        // Blue-tinted translucent architectural glass material catching RoomEnvironment studio sheen
         const glassMat = isGlassShelfCab
           ? trackMat(
               new THREE.MeshPhysicalMaterial({
                 color: isDark ? 0x7dd3fc : 0xbae6fd,
-                roughness: 0.07,
-                metalness: 0.1,
+                roughness: 0.05,
+                metalness: 0.12,
+                reflectivity: 0.95,
                 clearcoat: 1.0,
-                clearcoatRoughness: 0.06,
+                clearcoatRoughness: 0.04,
+                envMapIntensity: isDark ? 1.4 : 1.65,
                 transparent: true,
-                opacity: isDark ? 0.36 : 0.44,
+                opacity: isDark ? 0.38 : 0.46,
                 depthWrite: false,
               })
             )
@@ -2238,11 +2381,12 @@ export function buildPharmacy3DScene(params: {
                 color: isDark ? 0x38bdf8 : 0x38bdf8,
                 emissive: new THREE.Color(0x0284c7),
                 emissiveIntensity: isDark ? 0.28 : 0.16,
-                roughness: 0.08,
-                metalness: 0.25,
+                roughness: 0.06,
+                metalness: 0.28,
                 clearcoat: 1.0,
+                envMapIntensity: 1.4,
                 transparent: true,
-                opacity: 0.9,
+                opacity: 0.92,
                 depthWrite: false,
               })
             )
@@ -2374,6 +2518,10 @@ export function buildPharmacy3DScene(params: {
               addMedicationCartonsOnShelf(medCount, supportTopY, bayH);
             }
 
+            // Discreet shelf level number on both outer stiles (revealed when zoomed in)
+            addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.014);
+            addSideLevelBadge(shelfIdx, W / 2 - sideThickness / 2, slotCenterY, D / 2 + 0.014);
+
             registerCompartment({
               compartmentType: 'shelf',
               compartmentIndex: shelfIdx,
@@ -2449,6 +2597,10 @@ export function buildPharmacy3DScene(params: {
               addMedicationCartonsOnShelf(medCount, slotBottomY + boardThickness, bayH);
             }
 
+            // Discreet shelf level number on both outer vertical stiles (revealed when zoomed in)
+            addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.014);
+            addSideLevelBadge(shelfIdx, W / 2 - sideThickness / 2, slotCenterY, D / 2 + 0.014);
+
             registerCompartment({
               compartmentType: 'shelf',
               compartmentIndex: shelfIdx,
@@ -2473,8 +2625,12 @@ export function buildPharmacy3DScene(params: {
       unitId: unit.id,
       aisle: unit.aisle,
       group: unitGroup,
+      worldCenter: new THREE.Vector3(unit.position.x, unit.dimensions.height * 0.5, unit.position.z),
       structuralMaterials,
       edgeMaterials,
+      contactShadowMaterial: contactShadowMat,
+      levelBadgeMaterials,
+      levelBadgeGroup: levelBadgeMaterials.length > 0 ? levelBadgeGroup : null,
       compartments,
     });
   }
@@ -2490,8 +2646,7 @@ export function buildPharmacy3DScene(params: {
     unitsById,
     compartmentsByKey,
     interactables,
-    leftWallMaterials,
-    leftWallEdgeMaterials,
+    smartWalls,
     dispose,
   };
 }
@@ -2507,23 +2662,24 @@ function createFloorChevronTexture(
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
+  canvas.width = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, 256, 128);
 
   // Soft translucent base corridor glow
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, 128);
   bgGrad.addColorStop(0, 'rgba(6, 182, 212, 0.0)');
   bgGrad.addColorStop(0.2, isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(5, 150, 105, 0.22)');
   bgGrad.addColorStop(0.5, isDark ? 'rgba(34, 211, 238, 0.42)' : 'rgba(6, 182, 212, 0.30)');
   bgGrad.addColorStop(0.8, isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(5, 150, 105, 0.22)');
   bgGrad.addColorStop(1, 'rgba(6, 182, 212, 0.0)');
   ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, 256, 128);
 
-  // Draw 2 crisp forward-pointing chevrons across 256px tile width
+  // Draw 2 crisp forward-pointing chevrons across 256px logical tile width
   const drawChevron = (offsetX: number, alpha: number) => {
     ctx.beginPath();
     ctx.moveTo(offsetX + 18, 22);
@@ -2548,11 +2704,9 @@ function createFloorChevronTexture(
   drawChevron(0, 0.96);
   drawChevron(128, 0.96);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = configureCrispCanvasTexture(canvas, maxAnisotropy);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = maxAnisotropy;
   return tex;
 }
 
@@ -2565,15 +2719,16 @@ function createFloatingLabelTexture(params: {
 }): THREE.CanvasTexture {
   const { title, subtitle, accentColor, isDark, maxAnisotropy } = params;
   const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 192;
+  canvas.width = 1280;
+  canvas.height = 384;
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(2, 2);
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.clearRect(0, 0, 640, 192);
 
   const cardX = 16;
   const cardY = 10;
-  const cardW = canvas.width - 32;
+  const cardW = 640 - 32;
   const cardH = 144;
   const r = 24;
 
@@ -2584,7 +2739,7 @@ function createFloatingLabelTexture(params: {
   ctx.shadowOffsetY = 6;
   ctx.beginPath();
   ctx.roundRect(cardX, cardY, cardW, cardH, r);
-  ctx.fillStyle = isDark ? '#0F172A' : '#FFFFFF';
+  ctx.fillStyle = isDark ? '#0B111A' : '#FFFFFF';
   ctx.fill();
   ctx.restore();
 
@@ -2603,9 +2758,9 @@ function createFloatingLabelTexture(params: {
 
   // Pointer triangle pointing down toward the compartment
   ctx.beginPath();
-  ctx.moveTo(canvas.width / 2 - 18, cardY + cardH - 2);
-  ctx.lineTo(canvas.width / 2 + 18, cardY + cardH - 2);
-  ctx.lineTo(canvas.width / 2, cardY + cardH + 26);
+  ctx.moveTo(640 / 2 - 18, cardY + cardH - 2);
+  ctx.lineTo(640 / 2 + 18, cardY + cardH - 2);
+  ctx.lineTo(640 / 2, cardY + cardH + 26);
   ctx.closePath();
   ctx.fillStyle = '#10B981';
   ctx.fill();
@@ -2618,15 +2773,12 @@ function createFloatingLabelTexture(params: {
   ctx.fillStyle = isDark ? '#F8FAFC' : '#0F172A';
   ctx.fillText(title, cardX + 44, cardY + 52, cardW - 68);
 
-  // Compartment subtitle pill
+  // Compartment subtitle
   ctx.font = '700 28px "IBM Plex Mono", monospace';
   ctx.fillStyle = isDark ? '#34D399' : '#047857';
   ctx.fillText(subtitle, cardX + 44, cardY + 104, cardW - 68);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  return tex;
+  return configureCrispCanvasTexture(canvas, maxAnisotropy);
 }
 
 /**

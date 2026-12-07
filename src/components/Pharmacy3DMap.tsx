@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -91,11 +98,28 @@ const _zeroEmissive = new THREE.Color(0x000000);
 const _pointerNdc = new THREE.Vector2();
 const _scratchWorldCenter = new THREE.Vector3();
 const _scratchZoomVec = new THREE.Vector3();
+const _scratchClampDelta = new THREE.Vector3();
+const _scratchRayDir = new THREE.Vector3();
+const _scratchRayHit = new THREE.Vector3();
+const _scratchToWall = new THREE.Vector3();
+const _scratchWallRay = new THREE.Ray();
+const _pharmacyInteriorCenter = new THREE.Vector3(-1.1, 1.0, -0.3);
 
-const CAMERA_MIN_DISTANCE = 0.7;
-const CAMERA_MAX_DISTANCE = 28.0;
+const CAMERA_MIN_DISTANCE = 0.55;
+const CAMERA_MAX_DISTANCE = 24.0;
 const CAMERA_GLIDE_MS = 450;
-const CAMERA_ZOOM_STEP_MS = 260;
+const CAMERA_ZOOM_STEP_MS = 230;
+const HOLD_ZOOM_DELAY_MS = 140;
+const TAP_MAX_MOVE_PX = 6;
+
+const TARGET_BOUNDS = {
+  minX: -6.8,
+  maxX: 4.4,
+  minY: 0.2,
+  maxY: 2.6,
+  minZ: -5.6,
+  maxZ: 5.2,
+} as const;
 
 interface CameraTransitionState {
   startPos: THREE.Vector3;
@@ -107,8 +131,41 @@ interface CameraTransitionState {
 }
 
 /**
- * Computes an unobstructed close-up reading view directly facing a specific
- * shelf, glass level, or drawer without clipping into opposing aisle cabinets.
+ * Keeps OrbitControls target cleanly inside the pharmacy footprint and prevents
+ * camera clipping below the floor so users can never get lost in empty space.
+ */
+function clampControlsTarget(controls: OrbitControls, camera: THREE.PerspectiveCamera): void {
+  const tx = controls.target.x;
+  const ty = controls.target.y;
+  const tz = controls.target.z;
+
+  const cx = THREE.MathUtils.clamp(tx, TARGET_BOUNDS.minX, TARGET_BOUNDS.maxX);
+  const cy = THREE.MathUtils.clamp(ty, TARGET_BOUNDS.minY, TARGET_BOUNDS.maxY);
+  const cz = THREE.MathUtils.clamp(tz, TARGET_BOUNDS.minZ, TARGET_BOUNDS.maxZ);
+
+  if (cx !== tx || cy !== ty || cz !== tz) {
+    _scratchClampDelta.set(cx - tx, cy - ty, cz - tz);
+    controls.target.set(cx, cy, cz);
+    camera.position.add(_scratchClampDelta);
+  }
+
+  if (camera.position.y < 0.24) {
+    camera.position.y = 0.24;
+  }
+}
+
+function clampTargetTuple(target: Vector3Tuple): Vector3Tuple {
+  return {
+    x: THREE.MathUtils.clamp(target.x, TARGET_BOUNDS.minX, TARGET_BOUNDS.maxX),
+    y: THREE.MathUtils.clamp(target.y, TARGET_BOUNDS.minY, TARGET_BOUNDS.maxY),
+    z: THREE.MathUtils.clamp(target.z, TARGET_BOUNDS.minZ, TARGET_BOUNDS.maxZ),
+  };
+}
+
+/**
+ * Computes a direct face-to-face architectural elevation view aligned with the
+ * outward normal of the chosen shelf/face (including both opposing faces of
+ * Placard 2-Droite and the narrow Tableaux & Frigo corridor).
  */
 function computeCompartmentFocusView(
   unit: Furniture3DUnit,
@@ -123,68 +180,91 @@ function computeCompartmentFocusView(
   const ty = _scratchWorldCenter.y;
   const tz = _scratchWorldCenter.z;
 
-  const fx = Math.sin(unit.rotationY);
-  const fz = Math.cos(unit.rotationY);
-  const dist = Math.max(0.95, comp.focusDistance * distanceScale);
+  // Exact outward front normal of the shelf face
+  const nx = Math.sin(unit.rotationY);
+  const nz = Math.cos(unit.rotationY);
+  const baseDist = Math.max(0.9, comp.focusDistance * distanceScale);
+
+  const target = clampTargetTuple({ x: tx, y: ty, z: tz });
 
   if (unit.type === 'aisle_cabinet') {
-    // Keep camera comfortably inside the aisle corridor facing the target shelf
-    const minX = unit.aisle === 'allee-1' ? -3.55 : unit.aisle === 'allee-2' ? -0.55 : 2.65;
-    const maxX = unit.aisle === 'allee-1' ? -2.45 : unit.aisle === 'allee-2' ? 0.55 : 3.95;
-    const desiredX = tx + fx * Math.max(1.25, dist * 0.78);
-    const camX = Math.max(minX, Math.min(maxX, desiredX));
+    // True face-on framing along outward normal (+X for left/right-outer faces, -X for right-inner faces)
+    const isOpenRightFace = unit.aisle === 'allee-3';
+    const faceDist = isOpenRightFace
+      ? THREE.MathUtils.clamp(baseDist * 0.92, 1.45, 2.55)
+      : THREE.MathUtils.clamp(baseDist * 0.78, 1.38, 2.25);
     return {
       position: {
-        x: camX,
-        y: Math.max(0.62, ty + 0.14),
-        z: tz + 0.65 * distanceScale,
+        x: THREE.MathUtils.clamp(tx + nx * faceDist, -6.4, 4.45),
+        y: Math.max(0.48, ty + 0.06),
+        z: tz + nz * faceDist,
       },
-      target: { x: tx, y: ty, z: tz },
-    };
-  }
-
-  if (unit.type === 'parapharmacy') {
-    return {
-      position: {
-        x: tx + Math.max(1.85, dist),
-        y: Math.max(0.68, ty + 0.14),
-        z: tz + 0.25,
-      },
-      target: { x: tx, y: ty, z: tz },
+      target,
     };
   }
 
   if (unit.type === 'tableaux_cabinet' || unit.type === 'fridge') {
+    // Narrow corridor behind Placard 1-Gauche: exact face-on along +X normal
+    const corridorDist = THREE.MathUtils.clamp(baseDist * 0.88, 1.45, 2.45);
     return {
       position: {
-        x: tx + Math.max(2.35, dist),
-        y: Math.max(0.75, ty + 0.14),
-        z: tz + 0.35 * distanceScale,
+        x: tx + nx * corridorDist,
+        y: Math.max(0.55, ty + 0.08),
+        z: tz + nz * corridorDist,
       },
-      target: { x: tx, y: ty, z: tz },
+      target,
+    };
+  }
+
+  if (unit.type === 'parapharmacy') {
+    const faceDist = THREE.MathUtils.clamp(baseDist * 0.96, 1.65, 2.85);
+    return {
+      position: {
+        x: tx + nx * faceDist,
+        y: Math.max(0.55, ty + 0.08),
+        z: tz + nz * faceDist,
+      },
+      target,
     };
   }
 
   if (unit.type === 'counter') {
+    const faceDist = THREE.MathUtils.clamp(baseDist, 1.25, 2.2);
     return {
       position: {
-        x: tx + 0.14,
-        y: Math.max(0.62, ty + 0.2),
-        z: tz + Math.max(1.25, dist),
+        x: tx + nx * faceDist,
+        y: Math.max(0.58, ty + 0.14),
+        z: tz + nz * faceDist,
       },
-      target: { x: tx, y: ty, z: tz },
+      target,
     };
   }
 
-  // Back-counter blocks (Arrière-Gauche / Arrière-Droite)
+  // Back-counter glass blocks (Arrière-Gauche / Arrière-Droite)
+  const faceDist = THREE.MathUtils.clamp(baseDist * 0.94, 1.6, 2.75);
   return {
     position: {
-      x: tx + (unit.position.x < 0 ? 0.16 : -0.16),
-      y: Math.max(0.68, ty + 0.16),
-      z: tz + fz * Math.max(1.75, dist),
+      x: tx + nx * faceDist,
+      y: Math.max(0.56, ty + 0.08),
+      z: tz + nz * faceDist,
     },
-    target: { x: tx, y: ty, z: tz },
+    target,
   };
+}
+
+/**
+ * Progressive zoom factor that slows down smoothly as the camera gets close
+ * to a shelf for surgical precision.
+ */
+function computeProgressiveStepFactor(currentDist: number, direction: -1 | 1): number {
+  const proximityT = THREE.MathUtils.clamp(
+    (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
+    0.22,
+    1.0
+  );
+  // Far away: ~26% zoom step; very close: ~10% precision micro-step
+  const inStep = THREE.MathUtils.lerp(0.9, 0.74, proximityT);
+  return direction < 0 ? inStep : 1 / inStep;
 }
 
 function detectSoftwareWebGL(): boolean {
@@ -384,8 +464,10 @@ export function Pharmacy3DMap({
     built: BuiltPharmacyScene | null;
     guidanceVisual: GuidancePathVisuals | null;
     isSoftwareGl: boolean;
+    isDark: boolean;
     requestRender: () => void;
     transition: CameraTransitionState | null;
+    continuousZoomDir: -1 | 0 | 1;
     focusedUnitIds: Set<string> | null;
     fadeLeftWall: boolean;
     selectedKey: string | null;
@@ -400,8 +482,23 @@ export function Pharmacy3DMap({
   const isolationEnabledRef = useRef(isolationEnabled);
   isolationEnabledRef.current = isolationEnabled;
 
+  // Hold-to-zoom state for floating +/- buttons
+  const holdZoomRef = useRef<{
+    timerId: number | null;
+    activeDir: -1 | 0 | 1;
+    isHolding: boolean;
+    pointerId: number | null;
+    lastPointerHandledTs: number;
+  }>({
+    timerId: null,
+    activeDir: 0,
+    isHolding: false,
+    pointerId: null,
+    lastPointerHandledTs: 0,
+  });
+
   // Compute which units are currently opaque (null = all opaque)
-  // During active medication guidance, isolate ONLY the target unit so opposing cabinets become 15% transparent
+  // During active medication guidance, isolate ONLY the target unit so opposing cabinets become light ghost glass
   const focusedUnitIds = useMemo(() => {
     if (!isolationEnabled) return null;
     if (
@@ -440,17 +537,24 @@ export function Pharmacy3DMap({
 
   const animateCameraTo = useCallback(
     (position: Vector3Tuple, target: Vector3Tuple, durationMs = CAMERA_GLIDE_MS) => {
+      const clampedTarget = clampTargetTuple(target);
+      const clampedPos: Vector3Tuple = {
+        x: position.x,
+        y: Math.max(0.24, position.y),
+        z: position.z,
+      };
       const engine = engineRef.current;
       if (!engine) {
-        pendingCameraViewRef.current = { position, target };
+        pendingCameraViewRef.current = { position: clampedPos, target: clampedTarget };
         return;
       }
       pendingCameraViewRef.current = null;
+      engine.continuousZoomDir = 0;
       engine.transition = {
         startPos: engine.camera.position.clone(),
-        endPos: new THREE.Vector3(position.x, position.y, position.z),
+        endPos: new THREE.Vector3(clampedPos.x, clampedPos.y, clampedPos.z),
         startTarget: engine.controls.target.clone(),
-        endTarget: new THREE.Vector3(target.x, target.y, target.z),
+        endTarget: new THREE.Vector3(clampedTarget.x, clampedTarget.y, clampedTarget.z),
         startTime: null,
         durationMs: Math.max(120, durationMs),
       };
@@ -459,7 +563,7 @@ export function Pharmacy3DMap({
     []
   );
 
-  // Smoothly focus camera directly onto a specific compartment (used by double-tap, Focus button, and search)
+  // Smoothly focus camera directly face-to-face onto a specific compartment (double-tap, Focus button, search)
   const focusCompartment = useCallback(
     (
       unitId: string,
@@ -518,7 +622,7 @@ export function Pharmacy3DMap({
       activeGuidance.unitId,
       activeGuidance.compartmentType,
       activeGuidance.compartmentIndex,
-      1.32,
+      1.18,
       CAMERA_GLIDE_MS
     );
   }, [activeGuidance, focusCompartment]);
@@ -570,9 +674,9 @@ export function Pharmacy3DMap({
     [animateCameraTo]
   );
 
-  // One-hand smooth zoom in / out from right-side floating touch bar
-  const handleStepZoom = useCallback(
-    (scaleFactor: number) => {
+  // Surgical progressive single-tap zoom (slows automatically when very close to a shelf)
+  const handleProgressiveStepZoom = useCallback(
+    (direction: -1 | 1) => {
       const engine = engineRef.current;
       if (!engine) return;
       const basePos = engine.transition?.endPos ?? engine.camera.position;
@@ -581,6 +685,7 @@ export function Pharmacy3DMap({
       const currentDist = _scratchZoomVec.length();
       if (currentDist < 0.001) return;
 
+      const scaleFactor = computeProgressiveStepFactor(currentDist, direction);
       const nextDist = THREE.MathUtils.clamp(
         currentDist * scaleFactor,
         CAMERA_MIN_DISTANCE,
@@ -589,13 +694,94 @@ export function Pharmacy3DMap({
       _scratchZoomVec.multiplyScalar(nextDist / currentDist).add(baseTarget);
 
       animateCameraTo(
-        { x: _scratchZoomVec.x, y: Math.max(0.35, _scratchZoomVec.y), z: _scratchZoomVec.z },
+        { x: _scratchZoomVec.x, y: Math.max(0.24, _scratchZoomVec.y), z: _scratchZoomVec.z },
         { x: baseTarget.x, y: baseTarget.y, z: baseTarget.z },
         CAMERA_ZOOM_STEP_MS
       );
     },
     [animateCameraTo]
   );
+
+  // Stop any continuous press-and-hold zoom cleanly
+  const stopHoldZoom = useCallback(
+    (triggerTapIfShort = false) => {
+      const hold = holdZoomRef.current;
+      if (hold.timerId !== null) {
+        window.clearTimeout(hold.timerId);
+        hold.timerId = null;
+      }
+      const prevDir = hold.activeDir;
+      const wasHolding = hold.isHolding;
+      hold.activeDir = 0;
+      hold.isHolding = false;
+      hold.pointerId = null;
+
+      if (engineRef.current) {
+        engineRef.current.continuousZoomDir = 0;
+      }
+
+      if (prevDir !== 0) {
+        hold.lastPointerHandledTs = performance.now();
+      }
+
+      if (triggerTapIfShort && !wasHolding && prevDir !== 0) {
+        handleProgressiveStepZoom(prevDir);
+      }
+    },
+    [handleProgressiveStepZoom]
+  );
+
+  const handleZoomButtonClick = useCallback(
+    (direction: -1 | 1) => {
+      // Ignore the trailing click after pointerup; handle synthetic/keyboard clicks
+      if (performance.now() - holdZoomRef.current.lastPointerHandledTs < 400) {
+        return;
+      }
+      handleProgressiveStepZoom(direction);
+    },
+    [handleProgressiveStepZoom]
+  );
+
+  const startHoldZoom = useCallback(
+    (direction: -1 | 1, event: ReactPointerEvent<HTMLButtonElement>) => {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      event.preventDefault();
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+      stopHoldZoom(false);
+
+      const hold = holdZoomRef.current;
+      hold.activeDir = direction;
+      hold.isHolding = false;
+      hold.pointerId = event.pointerId;
+
+      hold.timerId = window.setTimeout(() => {
+        hold.timerId = null;
+        if (hold.activeDir !== direction) return;
+        hold.isHolding = true;
+        const engine = engineRef.current;
+        if (engine) {
+          engine.transition = null;
+          engine.continuousZoomDir = direction;
+          engine.requestRender();
+        }
+      }, HOLD_ZOOM_DELAY_MS);
+    },
+    [stopHoldZoom]
+  );
+
+  // Ensure hold-zoom stops if window loses focus or component unmounts
+  useEffect(() => {
+    const handleBlur = () => stopHoldZoom(false);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('blur', handleBlur);
+      stopHoldZoom(false);
+    };
+  }, [stopHoldZoom]);
 
   // Focus button on the right-side floating touch bar
   const handleFocusSelected = useCallback(() => {
@@ -659,7 +845,7 @@ export function Pharmacy3DMap({
     setWebglError(null);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.06;
+    renderer.toneMappingExposure = isDark ? 1.12 : 1.04;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -677,12 +863,15 @@ export function Pharmacy3DMap({
     const scene = new THREE.Scene();
     const initialSkyTex = createSkyGradientTexture(isDark);
     scene.background = initialSkyTex;
-    scene.fog = new THREE.Fog(isDark ? 0x152238 : 0xdde6f0, 22, 46);
+    scene.fog = new THREE.Fog(isDark ? 0x0b111a : 0xf6f7f9, 24, 48);
 
-    // Studio environment reflection map (RoomEnvironment) for satin lacquer & chrome reflections
+    // Local 100% offline studio environment (RoomEnvironment + PMREM) for soft glass, fridge & chrome reflections
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = isDark ? 0.58 : 0.86;
+    roomEnv.dispose();
     pmremGenerator.dispose();
 
     // Camera positioned at Vue globale initially (near = 0.05 prevents close-up geometry clipping)
@@ -694,16 +883,19 @@ export function Pharmacy3DMap({
       globalPreset.position.z
     );
 
-    // 3-Point Architectural Lighting Rig: Hemisphere + Warm Key with PCFSoftShadowMap + Cool Fill
+    // Calibrated 3-Point Architectural Lighting Rig (separate tuning for Light #F6F7F9 & Dark #0B111A)
     const hemiLight = new THREE.HemisphereLight(
-      isDark ? 0x94b8e8 : 0xf8fbff,
-      isDark ? 0x162033 : 0x8b9cb2,
-      isDark ? 0.62 : 0.8
+      isDark ? 0x93c5fd : 0xffffff,
+      isDark ? 0x0d1524 : 0x9aa8bc,
+      isDark ? 0.56 : 0.78
     );
     hemiLight.position.set(0, 14, 0);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff6e8, isDark ? 1.32 : 1.52);
+    const keyLight = new THREE.DirectionalLight(
+      isDark ? 0xf8fafc : 0xfff8ee,
+      isDark ? 1.38 : 1.48
+    );
     keyLight.position.set(7.5, 14.0, 9.5);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.width = 2048;
@@ -720,11 +912,14 @@ export function Pharmacy3DMap({
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0xc7d9f8, isDark ? 0.42 : 0.5);
+    const rimLight = new THREE.DirectionalLight(
+      isDark ? 0x60a5fa : 0xcbdcf5,
+      isDark ? 0.44 : 0.48
+    );
     rimLight.position.set(-7.5, 6.8, -8.5);
     scene.add(rimLight);
 
-    // OrbitControls tuned for smooth close-up inspection on mobile touch + desktop
+    // OrbitControls tuned for surgical close-up inspection on mobile touch + desktop
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.target.set(
       globalPreset.target.x,
@@ -734,11 +929,11 @@ export function Pharmacy3DMap({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
     controls.rotateSpeed = 0.78;
-    controls.zoomSpeed = 1.2;
+    controls.zoomSpeed = 1.15;
     controls.panSpeed = 0.8;
     controls.zoomToCursor = true;
     controls.minPolarAngle = 0.06;
-    controls.maxPolarAngle = Math.PI / 2 - 0.035; // Never clip below floor
+    controls.maxPolarAngle = Math.PI / 2 - 0.04; // Never clip below floor
     controls.minDistance = CAMERA_MIN_DISTANCE;
     controls.maxDistance = CAMERA_MAX_DISTANCE;
     controls.screenSpacePanning = false;
@@ -746,12 +941,14 @@ export function Pharmacy3DMap({
       ONE: THREE.TOUCH.ROTATE,
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
+    clampControlsTarget(controls, camera);
     controls.update();
 
     let disposed = false;
     let frameId = 0;
     let renderBusy = false;
     let renderDirty = false;
+    let lastFrameTime = performance.now();
 
     const afterDraw = (cb: () => void) => {
       if (disposed) return;
@@ -782,49 +979,17 @@ export function Pharmacy3DMap({
       const engine = engineRef.current;
       if (!engine?.built) return;
 
-      const {
-        unitsById: builtUnits,
-        leftWallMaterials,
-        leftWallEdgeMaterials,
-      } = engine.built;
+      const { unitsById: builtUnits } = engine.built;
       const focusedSet = engine.focusedUnitIds;
-      const fadeLeftWall = engine.fadeLeftWall;
       const selectedKey = engine.selectedKey;
       const pulsingKey = engine.pulsingKey;
+      const darkTheme = engine.isDark;
       const pulseWave = 0.5 + 0.5 * Math.sin(elapsedSec * 5.2);
-
-      // Smoothly turn the stepped left backroom wall + separation stub semi-transparent
-      // when inspecting Tableaux & Frigo so every shelf and clayette is unobstructed
-      for (const mat of leftWallMaterials) {
-        const m = mat as THREE.MeshStandardMaterial;
-        if (m.userData.origTransparent === undefined) {
-          m.userData.origTransparent = m.transparent;
-          m.userData.origOpacity = m.opacity;
-          m.userData.origDepthWrite = m.depthWrite;
-        }
-        const origOpacity =
-          typeof m.userData.origOpacity === 'number' ? m.userData.origOpacity : 1.0;
-        const nextTransparent = fadeLeftWall ? true : Boolean(m.userData.origTransparent);
-        const changed = m.transparent !== nextTransparent;
-        m.transparent = nextTransparent;
-        m.opacity = fadeLeftWall ? 0.16 : origOpacity;
-        m.depthWrite = fadeLeftWall ? false : Boolean(m.userData.origDepthWrite);
-        if (changed) {
-          m.needsUpdate = true;
-        }
-      }
-      for (const edgeMat of leftWallEdgeMaterials) {
-        if (edgeMat.userData.origOpacity === undefined) {
-          edgeMat.userData.origOpacity = edgeMat.opacity;
-        }
-        const origEdgeOpacity =
-          typeof edgeMat.userData.origOpacity === 'number' ? edgeMat.userData.origOpacity : 0.58;
-        edgeMat.opacity = fadeLeftWall ? 0.12 : origEdgeOpacity;
-      }
 
       for (const builtUnit of builtUnits.values()) {
         const isFaded = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
 
+        // Ghost glass (opacity 0.12, depthWrite false) for non-targeted units
         for (const mat of builtUnit.structuralMaterials) {
           const m = mat as THREE.MeshStandardMaterial;
           if (m.userData.origTransparent === undefined) {
@@ -837,13 +1002,14 @@ export function Pharmacy3DMap({
           const nextTransparent = isFaded ? true : Boolean(m.userData.origTransparent);
           const changed = m.transparent !== nextTransparent;
           m.transparent = nextTransparent;
-          m.opacity = isFaded ? Math.min(0.15, origOpacity * 0.4) : origOpacity;
+          m.opacity = isFaded ? Math.min(0.12, origOpacity * 0.45) : origOpacity;
           m.depthWrite = isFaded ? false : Boolean(m.userData.origDepthWrite);
           if (changed) {
             m.needsUpdate = true;
           }
         }
 
+        // Preserve crisp architectural wireframe edges on ghosted furniture for spatial landmarks
         for (const edgeMat of builtUnit.edgeMaterials) {
           if (edgeMat.userData.origOpacity === undefined) {
             edgeMat.userData.origOpacity = edgeMat.opacity;
@@ -852,7 +1018,12 @@ export function Pharmacy3DMap({
             typeof edgeMat.userData.origOpacity === 'number'
               ? edgeMat.userData.origOpacity
               : 0.65;
-          edgeMat.opacity = isFaded ? 0.11 : origEdgeOpacity;
+          edgeMat.opacity = isFaded ? (darkTheme ? 0.25 : 0.22) : origEdgeOpacity;
+        }
+
+        if (builtUnit.contactShadowMaterial) {
+          const baseShadowOpacity = darkTheme ? 0.62 : 0.44;
+          builtUnit.contactShadowMaterial.opacity = isFaded ? 0.04 : baseShadowOpacity;
         }
 
         for (const comp of builtUnit.compartments) {
@@ -864,7 +1035,7 @@ export function Pharmacy3DMap({
 
           if (isFaded && !isSelected && !isPulsing) {
             mat.transparent = true;
-            mat.opacity = Math.min(0.14, comp.baseOpacity);
+            mat.opacity = Math.min(0.12, comp.baseOpacity);
             mat.depthWrite = false;
             mat.color.copy(comp.baseColor);
             mat.emissive.copy(_zeroEmissive);
@@ -918,6 +1089,144 @@ export function Pharmacy3DMap({
       }
     };
 
+    /**
+     * Per-frame zero-GC update for:
+     * 1. Dynamic "dollhouse" exterior & partition wall auto-transparency (~0.08)
+     * 2. Zoom-in reveal of discreet numeric level badges (1, 2, 3...) on furniture stiles
+     */
+    const updateDynamicSceneElements = (dt: number): boolean => {
+      const engine = engineRef.current;
+      if (!engine?.built) return false;
+
+      let stillAnimating = false;
+      const { smartWalls, unitsById: builtUnits } = engine.built;
+
+      // Precompute camera -> target and camera -> interior-center rays once
+      _scratchRayDir.copy(controls.target).sub(camera.position);
+      const distToTarget = _scratchRayDir.length();
+      const hasTargetRay = distToTarget > 0.05;
+      if (hasTargetRay) {
+        _scratchWallRay.origin.copy(camera.position);
+        _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+      }
+
+      const wallLerp = isSoftwareGl ? 1 : Math.min(1, dt * 11);
+
+      for (const wall of smartWalls) {
+        let obstructed = false;
+
+        // Rule A: Left backroom focus override when inspecting Tableaux & Frigo
+        if (wall.isLeftBackroom && engine.fadeLeftWall) {
+          obstructed = true;
+        }
+
+        // Rule B: Exterior perimeter wall sits behind camera relative to its inward normal
+        if (!obstructed && !wall.isPartition) {
+          _scratchToWall.copy(camera.position).sub(wall.planePoint);
+          const signedDist = _scratchToWall.dot(wall.inwardNormal);
+          if (signedDist < 0.45) {
+            obstructed = true;
+          }
+        }
+
+        // Rule C: Ray from camera to controls.target passes through wall bounding box
+        if (!obstructed && hasTargetRay) {
+          const hit = _scratchWallRay.intersectBox(wall.worldBox, _scratchRayHit);
+          if (hit) {
+            const hitDist = hit.distanceTo(camera.position);
+            if (hitDist > 0.02 && hitDist < distToTarget - 0.14) {
+              obstructed = true;
+            }
+          }
+        }
+
+        // Rule D: Exterior wall sits between camera and pharmacy interior center
+        if (!obstructed && !wall.isPartition) {
+          _scratchRayDir.copy(_pharmacyInteriorCenter).sub(camera.position);
+          const distToCenter = _scratchRayDir.length();
+          if (distToCenter > 0.1) {
+            _scratchWallRay.origin.copy(camera.position);
+            _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToCenter);
+            const hit = _scratchWallRay.intersectBox(wall.worldBox, _scratchRayHit);
+            if (hit) {
+              const hitDist = hit.distanceTo(camera.position);
+              if (hitDist > 0.02 && hitDist < distToCenter - 0.18) {
+                obstructed = true;
+              }
+            }
+            // Restore target ray for subsequent walls
+            if (hasTargetRay) {
+              _scratchRayDir.copy(controls.target).sub(camera.position);
+              _scratchWallRay.direction.copy(_scratchRayDir).divideScalar(distToTarget);
+            }
+          }
+        }
+
+        wall.targetOpacity = obstructed ? 0.08 : 1.0;
+        const diff = wall.targetOpacity - wall.currentOpacity;
+        if (Math.abs(diff) > 0.004) {
+          wall.currentOpacity += diff * wallLerp;
+          stillAnimating = true;
+        } else {
+          wall.currentOpacity = wall.targetOpacity;
+        }
+
+        const isFadedWall = wall.currentOpacity < 0.99;
+        for (const mat of wall.materials) {
+          const prevTransparent = mat.transparent;
+          mat.transparent = isFadedWall;
+          mat.opacity = wall.currentOpacity;
+          mat.depthWrite = !isFadedWall;
+          if (mat.transparent !== prevTransparent) {
+            mat.needsUpdate = true;
+          }
+        }
+        for (const mesh of wall.meshes) {
+          mesh.castShadow = !isSoftwareGl && wall.currentOpacity > 0.55;
+        }
+        for (const edgeMat of wall.edgeMaterials) {
+          if (edgeMat.userData.origOpacity === undefined) {
+            edgeMat.userData.origOpacity = edgeMat.opacity;
+          }
+          const origEdge =
+            typeof edgeMat.userData.origOpacity === 'number' ? edgeMat.userData.origOpacity : 0.5;
+          edgeMat.opacity = origEdge * (0.12 + 0.88 * wall.currentOpacity);
+        }
+      }
+
+      // Discreet numeric level markers (1, 2, 3...) appear smoothly when zooming in on a unit
+      const focusedSet = engine.focusedUnitIds;
+      const selectedUnitId = engine.selectedKey ? engine.selectedKey.split(':')[0] : null;
+      const pulsingUnitId = engine.pulsingKey ? engine.pulsingKey.split(':')[0] : null;
+
+      for (const builtUnit of builtUnits.values()) {
+        if (!builtUnit.levelBadgeGroup || builtUnit.levelBadgeMaterials.length === 0) continue;
+
+        const isUnitFaded = focusedSet !== null && !focusedSet.has(builtUnit.unitId);
+        if (isUnitFaded) {
+          builtUnit.levelBadgeGroup.visible = false;
+          continue;
+        }
+
+        const camDist = camera.position.distanceTo(builtUnit.worldCenter);
+        const isPriority =
+          builtUnit.unitId === selectedUnitId || builtUnit.unitId === pulsingUnitId;
+        const fadeStart = isPriority ? 7.6 : 6.0;
+        const fadeFull = 3.5;
+        const rawT = THREE.MathUtils.clamp((fadeStart - camDist) / (fadeStart - fadeFull), 0, 1);
+        const alpha = rawT * rawT * (3 - 2 * rawT) * 0.94;
+
+        builtUnit.levelBadgeGroup.visible = alpha > 0.02;
+        if (builtUnit.levelBadgeGroup.visible) {
+          for (const badgeMat of builtUnit.levelBadgeMaterials) {
+            badgeMat.opacity = alpha;
+          }
+        }
+      }
+
+      return stillAnimating;
+    };
+
     const requestRender = () => {
       if (disposed) return;
       if (renderBusy) {
@@ -929,10 +1238,13 @@ export function Pharmacy3DMap({
         if (disposed) return;
         renderDirty = false;
 
+        const dt = Math.min(0.05, Math.max(0.004, (now - lastFrameTime) / 1000));
+        lastFrameTime = now;
+
         const engine = engineRef.current;
         let needsMoreFrames = false;
 
-        // Smooth cubic ease-out camera glide (~450ms) for presets, double-tap focus, & zoom buttons
+        // Smooth cubic ease-out camera glide (~450ms) for presets, double-tap focus, & search
         if (engine?.transition) {
           const tr = engine.transition;
           if (tr.startTime === null) {
@@ -954,8 +1266,40 @@ export function Pharmacy3DMap({
           }
         }
 
+        // Smooth continuous press-and-hold +/- zoom with automatic proximity deceleration
+        if (engine && engine.continuousZoomDir !== 0) {
+          _scratchZoomVec.copy(camera.position).sub(controls.target);
+          const currentDist = _scratchZoomVec.length();
+          if (currentDist > 0.001) {
+            const proximityT = THREE.MathUtils.clamp(
+              (currentDist - CAMERA_MIN_DISTANCE) / 3.2,
+              0.2,
+              1.0
+            );
+            const zoomRate = THREE.MathUtils.lerp(0.55, 1.55, proximityT);
+            const nextDist = THREE.MathUtils.clamp(
+              currentDist * Math.exp(engine.continuousZoomDir * zoomRate * dt),
+              CAMERA_MIN_DISTANCE,
+              CAMERA_MAX_DISTANCE
+            );
+            _scratchZoomVec.multiplyScalar(nextDist / currentDist).add(controls.target);
+            camera.position.set(
+              _scratchZoomVec.x,
+              Math.max(0.24, _scratchZoomVec.y),
+              _scratchZoomVec.z
+            );
+          }
+          needsMoreFrames = true;
+        }
+
         const dampingChanged = controls.update();
+        clampControlsTarget(controls, camera);
         if (dampingChanged && !isSoftwareGl) {
+          needsMoreFrames = true;
+        }
+
+        // Update dynamic dollhouse walls & zoom-reveal level number badges
+        if (updateDynamicSceneElements(dt)) {
           needsMoreFrames = true;
         }
 
@@ -991,7 +1335,7 @@ export function Pharmacy3DMap({
       pendingCameraViewRef.current = null;
       camera.position.set(
         pendingCam.position.x,
-        pendingCam.position.y,
+        Math.max(0.24, pendingCam.position.y),
         pendingCam.position.z
       );
       controls.target.set(
@@ -999,6 +1343,7 @@ export function Pharmacy3DMap({
         pendingCam.target.y,
         pendingCam.target.z
       );
+      clampControlsTarget(controls, camera);
       controls.update();
     }
 
@@ -1014,8 +1359,10 @@ export function Pharmacy3DMap({
       built: null,
       guidanceVisual: null,
       isSoftwareGl,
+      isDark,
       requestRender,
       transition: null,
+      continuousZoomDir: 0,
       focusedUnitIds: null,
       fadeLeftWall: false,
       selectedKey: null,
@@ -1024,48 +1371,88 @@ export function Pharmacy3DMap({
       pulseActive: false,
     };
 
-    // Cancel scripted camera glide only when the user actively drags, pinches, or scrolls (not on stationary tap)
     const onControlChange = () => {
+      clampControlsTarget(controls, camera);
       requestRender();
+    };
+    const onControlStart = () => {
+      if (engineRef.current) {
+        engineRef.current.transition = null;
+        engineRef.current.continuousZoomDir = 0;
+      }
     };
     const onWheelCancel = () => {
       if (engineRef.current) {
         engineRef.current.transition = null;
+        engineRef.current.continuousZoomDir = 0;
       }
     };
     controls.addEventListener('change', onControlChange);
+    controls.addEventListener('start', onControlStart);
     renderer.domElement.addEventListener('wheel', onWheelCancel, { passive: true });
 
-    // Raycasting: tap/click + double-tap/double-click zoom to compartment
+    // Strict mobile anti-misclick raycasting:
+    // Triggers ONLY on pointerup when a SINGLE finger/pointer was placed AND moved < 6px
     const raycaster = new THREE.Raycaster();
+    const activePointers = new Set<number>();
+    let downPointerId: number | null = null;
+    let multiTouchOccurred = false;
     let downX = 0;
     let downY = 0;
-    let pointerActive = false;
     let lastTapTime = 0;
     let lastTapX = 0;
     let lastTapY = 0;
     let lastTapKey: string | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
-      if (!e.isPrimary) {
-        pointerActive = false;
-        // Multi-touch pinch immediately yields control to user
-        if (engineRef.current) {
-          engineRef.current.transition = null;
-        }
+      // Any screen touch immediately interrupts active camera transition
+      if (engineRef.current) {
+        engineRef.current.transition = null;
+        engineRef.current.continuousZoomDir = 0;
+      }
+
+      activePointers.add(e.pointerId);
+
+      if (activePointers.size > 1) {
+        // Multi-touch pinch/pan: invalidate tap selection for the entire gesture
+        multiTouchOccurred = true;
+        downPointerId = null;
         return;
       }
-      pointerActive = true;
+
+      // Fresh single-finger or primary-button gesture
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        downPointerId = null;
+        return;
+      }
+      multiTouchOccurred = false;
+      downPointerId = e.pointerId;
       downX = e.clientX;
       downY = e.clientY;
     };
 
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      downPointerId = null;
+      if (activePointers.size === 0) {
+        multiTouchOccurred = false;
+      }
+    };
+
     const onPointerUp = (e: PointerEvent) => {
-      if (!pointerActive || !e.isPrimary) return;
-      pointerActive = false;
+      const wasTrackedSingle =
+        downPointerId === e.pointerId && !multiTouchOccurred && activePointers.size === 1;
+      activePointers.delete(e.pointerId);
+
+      if (activePointers.size === 0) {
+        multiTouchOccurred = false;
+        downPointerId = null;
+      }
+
+      if (!wasTrackedSingle) return;
 
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist > 8) return; // Was an orbit drag, not a click/tap
+      if (dist >= TAP_MAX_MOVE_PX) return; // Moved >= 6px: orbit/pan gesture, never select
 
       const engine = engineRef.current;
       if (!engine?.built) return;
@@ -1080,7 +1467,7 @@ export function Pharmacy3DMap({
       const hits = raycaster.intersectObjects(engine.built.interactables, false);
       if (hits.length === 0) return;
 
-      // Prioritize opaque focused units over 15%-opacity background units
+      // Prioritize opaque focused units over 12%-opacity ghosted background units
       const focusedSet = engine.focusedUnitIds;
       const chosenHit =
         hits.find((h) => {
@@ -1141,17 +1528,17 @@ export function Pharmacy3DMap({
       }
     };
 
-    // Subtle pointer cursor on hover (desktop) + cancel active glide once user begins dragging
+    // Subtle pointer cursor on hover (desktop) + early drag check
     let lastHoverTs = 0;
     const onPointerMove = (e: PointerEvent) => {
-      if (pointerActive && e.isPrimary) {
+      if (downPointerId === e.pointerId) {
         const dragDist = Math.hypot(e.clientX - downX, e.clientY - downY);
-        if (dragDist > 6 && engineRef.current) {
-          engineRef.current.transition = null;
+        if (dragDist >= TAP_MAX_MOVE_PX) {
+          downPointerId = null;
         }
         return;
       }
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || activePointers.size > 0) return;
       const now = performance.now();
       if (now - lastHoverTs < 60) return;
       lastHoverTs = now;
@@ -1180,6 +1567,7 @@ export function Pharmacy3DMap({
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('webglcontextlost', onContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
@@ -1210,11 +1598,13 @@ export function Pharmacy3DMap({
       resizeObserver.disconnect();
 
       controls.removeEventListener('change', onControlChange);
+      controls.removeEventListener('start', onControlStart);
       controls.dispose();
 
       renderer.domElement.removeEventListener('wheel', onWheelCancel);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
@@ -1253,21 +1643,26 @@ export function Pharmacy3DMap({
     if (!engine) return;
 
     const { scene, renderer, camera, isSoftwareGl, hemiLight, keyLight, rimLight } = engine;
+    engine.isDark = isDark;
 
-    // Update sky gradient background, horizon fog, and lighting palette for current theme
+    // Update sky gradient background, horizon fog, exposure, env reflections & lighting for Light/Dark
     if (engine.skyTexture) {
       engine.skyTexture.dispose();
     }
     const nextSkyTex = createSkyGradientTexture(isDark);
     engine.skyTexture = nextSkyTex;
     scene.background = nextSkyTex;
-    scene.fog = new THREE.Fog(isDark ? 0x152238 : 0xdde6f0, 22, 46);
+    scene.fog = new THREE.Fog(isDark ? 0x0b111a : 0xf6f7f9, 24, 48);
+    scene.environmentIntensity = isDark ? 0.58 : 0.86;
+    renderer.toneMappingExposure = isDark ? 1.12 : 1.04;
 
-    hemiLight.color.setHex(isDark ? 0x94b8e8 : 0xf8fbff);
-    hemiLight.groundColor.setHex(isDark ? 0x162033 : 0x8b9cb2);
-    hemiLight.intensity = isDark ? 0.62 : 0.8;
-    keyLight.intensity = isDark ? 1.32 : 1.52;
-    rimLight.intensity = isDark ? 0.42 : 0.5;
+    hemiLight.color.setHex(isDark ? 0x93c5fd : 0xffffff);
+    hemiLight.groundColor.setHex(isDark ? 0x0d1524 : 0x9aa8bc);
+    hemiLight.intensity = isDark ? 0.56 : 0.78;
+    keyLight.color.setHex(isDark ? 0xf8fafc : 0xfff8ee);
+    keyLight.intensity = isDark ? 1.38 : 1.48;
+    rimLight.color.setHex(isDark ? 0x60a5fa : 0xcbdcf5);
+    rimLight.intensity = isDark ? 0.44 : 0.48;
 
     if (engine.built) {
       scene.remove(engine.built.root);
@@ -1585,38 +1980,37 @@ export function Pharmacy3DMap({
         )}
       </div>
 
-      {/* Compact 1-Line Guidance Banner ("Depuis le comptoir") */}
+      {/* Compact Guidance Banner ("Depuis le comptoir") */}
       {activeGuidance && (
         <div
           role="status"
           data-testid="map3d-highlight-banner"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border-2 border-[#047857] bg-emerald-50 px-3.5 py-2 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-50"
+          className="flex flex-col gap-2 rounded-2xl border border-[#047857]/35 bg-white px-3.5 py-2.5 text-slate-900 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-emerald-500/40 dark:bg-[#131C2B] dark:text-slate-50"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <Navigation
-              className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-300"
-              aria-hidden="true"
-            />
-            <p className="min-w-0 truncate text-xs font-extrabold sm:text-sm">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-[#047857] dark:bg-emerald-950/70 dark:text-emerald-300">
+              <Navigation className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <p className="min-w-0 flex-1 truncate text-xs font-extrabold sm:text-sm">
               <span>{activeGuidance.displayName}</span>
-              <span className="mx-1.5 text-emerald-700 dark:text-emerald-300" aria-hidden="true">
+              <span className="mx-1.5 text-[#047857] dark:text-emerald-400" aria-hidden="true">
                 →
               </span>
-              <span className="font-mono font-semibold text-emerald-900 dark:text-emerald-200">
+              <span className="font-mono font-semibold text-slate-700 dark:text-emerald-200">
                 {activeGuidance.route.routeText}
               </span>
             </p>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center justify-end gap-1.5">
             {activeGuidance.kind === 'medication' ? (
               <button
                 type="button"
                 onClick={() => onSelectMedication(activeGuidance.medication)}
-                className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#047857] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
               >
                 <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="whitespace-nowrap">Voir conseil</span>
+                <span className="whitespace-nowrap">Conseil</span>
               </button>
             ) : (
               onAddFallbackMedication && (
@@ -1628,7 +2022,7 @@ export function Pharmacy3DMap({
                       activeGuidance.fallback.zoneId
                     )
                   }
-                  className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-[#047857] px-2.5 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#047857] px-3 text-xs font-bold text-white transition-colors hover:bg-[#065F46] active:scale-[0.98]"
                 >
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   <span className="whitespace-nowrap">Ajouter</span>
@@ -1639,10 +2033,10 @@ export function Pharmacy3DMap({
             <button
               type="button"
               onClick={handleClear3DSearchAndFocus}
-              className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-emerald-300 bg-white px-2.5 text-xs font-bold text-emerald-950 transition-colors hover:bg-emerald-100 active:scale-[0.98] dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-100 dark:hover:bg-slate-800"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-100 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
             >
               <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="whitespace-nowrap">Chercher suivant</span>
+              <span className="whitespace-nowrap">Suivant</span>
             </button>
 
             <button
@@ -1650,9 +2044,9 @@ export function Pharmacy3DMap({
               onClick={handleClearAllGuidance}
               aria-label="Arrêter le guidage"
               title="Arrêter le guidage"
-              className="inline-flex h-[34px] w-[34px] items-center justify-center rounded-xl border border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -1675,7 +2069,7 @@ export function Pharmacy3DMap({
               type="button"
               aria-pressed={isActive}
               onClick={() => handleSelectCameraPreset(preset.id)}
-              className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors active:scale-[0.98] ${
+              className={`min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors active:scale-[0.98] ${
                 isActive
                   ? 'border-slate-950 bg-slate-950 text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
                   : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50 dark:border-slate-800 dark:bg-[#131C2B] dark:text-slate-200 dark:hover:bg-slate-800'
@@ -1689,49 +2083,48 @@ export function Pharmacy3DMap({
 
       {/* Main 3D Viewport Card */}
       <div
-        className="relative overflow-hidden rounded-2xl border border-slate-200 bg-[#EEF2F7] shadow-xs dark:border-slate-800 dark:bg-[#0F172A]"
+        className="relative overflow-hidden rounded-2xl border border-slate-200 bg-[#F6F7F9] shadow-xs dark:border-slate-800 dark:bg-[#0B111A]"
         data-active-preset={activePreset}
         data-isolated-aisle={isolatedAisle ?? 'none'}
         data-selected-compartment={selectedCompKey ?? 'none'}
       >
-        {/* Top-Left & Top-Right Compact Static Controls (solid surfaces, zero backdrop-blur over WebGL) */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-wrap items-center justify-between gap-2">
-          <div className="pointer-events-auto flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setIsolationEnabled((prev) => !prev);
-              }}
-              aria-pressed={isolationEnabled && focusedUnitIds !== null}
-              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold shadow-xs transition-colors ${
-                isolationEnabled && focusedUnitIds !== null
-                  ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                  : 'border-slate-200 bg-white/95 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100'
-              }`}
-            >
-              {isolationEnabled && focusedUnitIds !== null ? (
-                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span className="whitespace-nowrap">
-                {isolationEnabled && focusedUnitIds !== null
-                  ? 'Allée isolée (15%)'
-                  : 'Isolation allée'}
-              </span>
-            </button>
-          </div>
+        {/* Top-Left & Top-Right Compact Static Controls (solid surfaces, zero backdrop-blur over WebGL, 375px safe) */}
+        <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsolationEnabled((prev) => !prev);
+            }}
+            aria-pressed={isolationEnabled && focusedUnitIds !== null}
+            className={`pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 text-xs font-bold shadow-xs transition-colors active:scale-[0.98] ${
+              isolationEnabled && focusedUnitIds !== null
+                ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                : 'border-slate-200 bg-white/95 text-slate-800 hover:bg-white dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100'
+            }`}
+          >
+            {isolationEnabled && focusedUnitIds !== null ? (
+              <Eye className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <EyeOff className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span className="whitespace-nowrap">
+              {isolationEnabled && focusedUnitIds !== null
+                ? 'Allée isolée'
+                : 'Isolation allée'}
+            </span>
+          </button>
 
           <button
             type="button"
             onClick={onOpenStructureModal}
-            className="pointer-events-auto inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100"
+            className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white/95 px-3 text-xs font-bold text-slate-900 shadow-xs transition-colors hover:bg-white active:scale-[0.98] dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-100"
           >
             <SlidersHorizontal
-              className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400"
+              className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400"
               aria-hidden="true"
             />
-            <span className="whitespace-nowrap">Ajuster structure</span>
+            <span className="whitespace-nowrap sm:hidden">Structure</span>
+            <span className="hidden whitespace-nowrap sm:inline">Ajuster structure</span>
           </button>
         </div>
 
@@ -1742,43 +2135,55 @@ export function Pharmacy3DMap({
             data-testid="pharmacy-3d-canvas-host"
             className={`w-full touch-none overscroll-contain ${
               selectedUnit
-                ? 'h-[40dvh] min-h-[290px] sm:h-[46dvh] sm:min-h-[340px] sm:max-h-[440px]'
-                : 'h-[56dvh] min-h-[370px] sm:h-[62dvh] sm:max-h-[600px]'
+                ? 'h-[40dvh] min-h-[300px] sm:h-[46dvh] sm:min-h-[340px] sm:max-h-[440px]'
+                : 'h-[56dvh] min-h-[390px] sm:h-[62dvh] sm:max-h-[600px]'
             }`}
           />
 
-          {/* Discreet Right-Side Vertical Floating 4-Button One-Hand Touch Toolbar */}
+          {/* Discreet Right-Side Vertical Floating 4-Button One-Hand Touch Toolbar (>= 44px targets) */}
           {!webglError && (
             <div
               role="toolbar"
               aria-label="Contrôles de zoom et caméra 3D"
               data-testid="map3d-zoom-controls"
-              className="absolute right-3 top-1/2 z-10 flex -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-slate-300/90 bg-white/95 shadow-sm dark:border-slate-700 dark:bg-slate-900/95"
+              className={`absolute right-2.5 z-10 flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-sm dark:border-slate-700 dark:bg-[#131C2B]/95 ${
+                selectedUnit ? 'bottom-2.5' : 'top-1/2 -translate-y-1/2'
+              }`}
             >
               <button
                 type="button"
-                onClick={() => handleStepZoom(0.72)}
-                aria-label="Zoom avant"
-                title="Zoom avant"
-                className="flex h-10 w-10 items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
+                onClick={() => handleZoomButtonClick(-1)}
+                onPointerDown={(e) => startHoldZoom(-1, e)}
+                onPointerUp={() => stopHoldZoom(true)}
+                onPointerCancel={() => stopHoldZoom(false)}
+                onLostPointerCapture={() => stopHoldZoom(false)}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-label="Zoom avant (maintenir pour zoom continu)"
+                title="Zoom avant (cliquer ou maintenir)"
+                className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                onClick={() => handleStepZoom(1.38)}
-                aria-label="Zoom arrière"
-                title="Zoom arrière"
-                className="flex h-10 w-10 items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
+                onClick={() => handleZoomButtonClick(1)}
+                onPointerDown={(e) => startHoldZoom(1, e)}
+                onPointerUp={() => stopHoldZoom(true)}
+                onPointerCancel={() => stopHoldZoom(false)}
+                onLostPointerCapture={() => stopHoldZoom(false)}
+                onContextMenu={(e) => e.preventDefault()}
+                aria-label="Zoom arrière (maintenir pour zoom continu)"
+                title="Zoom arrière (cliquer ou maintenir)"
+                className="flex h-11 w-11 select-none touch-none items-center justify-center border-b border-slate-200 text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:border-slate-800 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 <Minus className="h-4 w-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={handleFocusSelected}
-                aria-label="Recentrer et zoomer sur l'élément sélectionné"
-                title="Cible / Focus sur l'élément sélectionné"
-                className={`flex h-10 w-10 items-center justify-center border-b border-slate-200 transition-colors dark:border-slate-800 ${
+                aria-label="Recentrer face à l'élément sélectionné"
+                title="Focus face-à-face"
+                className={`flex h-11 w-11 items-center justify-center border-b border-slate-200 transition-colors dark:border-slate-800 ${
                   selectedCompartment || resolvedHighlight
                     ? 'bg-emerald-50 text-[#047857] hover:bg-emerald-100 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70'
                     : 'text-slate-700 hover:bg-slate-100 active:bg-slate-200 dark:text-slate-200 dark:hover:bg-slate-800'
@@ -1791,7 +2196,7 @@ export function Pharmacy3DMap({
                 onClick={() => handleSelectCameraPreset('global')}
                 aria-label="Réinitialiser la vue globale"
                 title="Reset — Vue globale"
-                className="flex h-10 w-10 items-center justify-center text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:text-slate-100 dark:hover:bg-slate-800"
+                className="flex h-11 w-11 items-center justify-center text-slate-800 transition-colors hover:bg-slate-100 active:bg-slate-200 dark:text-slate-100 dark:hover:bg-slate-800"
               >
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -1800,7 +2205,7 @@ export function Pharmacy3DMap({
 
           {/* Graceful WebGL Fallback */}
           {webglError && (
-            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-slate-100 p-6 text-center dark:bg-slate-900">
+            <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#F6F7F9] p-6 text-center dark:bg-[#0B111A]">
               <p className="text-sm font-bold text-slate-900 dark:text-white">{webglError}</p>
               <p className="max-w-sm text-xs text-slate-600 dark:text-slate-400">
                 Utilisez le bouton « Plan 2D » en haut pour continuer à consulter les meubles et
@@ -1811,11 +2216,11 @@ export function Pharmacy3DMap({
 
           {/* Subtle Bottom Orientation Hint (hidden when bottom sheet is open) */}
           {!selectedUnit && !webglError && (
-            <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex justify-center pr-12 sm:pr-0">
-              <div className="rounded-xl border border-slate-200 bg-white/95 px-3 py-1 text-center text-[11px] font-semibold text-slate-700 shadow-xs dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-300">
-                <span className="sm:hidden">Pivoter · Zoomer · Double-tap : zoom rayon</span>
+            <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 z-10 flex justify-center pr-14 sm:pr-0">
+              <div className="rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-center text-[11px] font-semibold text-slate-700 shadow-xs dark:border-slate-700 dark:bg-[#131C2B]/95 dark:text-slate-300">
+                <span className="sm:hidden">Pivoter · Maintenir +/− · Double-tap : focus</span>
                 <span className="hidden sm:inline">
-                  1 doigt : pivoter · 2 doigts : zoomer · Double-tap : zoom sur une étagère
+                  1 doigt : pivoter · 2 doigts ou +/− maintenu : zoom · Double-tap : focus face-à-face
                 </span>
               </div>
             </div>
