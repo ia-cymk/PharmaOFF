@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Check, ChevronDown, ChevronUp, Plus, Save, X } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { Camera, Check, ChevronDown, ChevronUp, Plus, Save, Trash2, X } from 'lucide-react';
 import type {
   Medication,
   MomentPrise,
@@ -9,6 +9,11 @@ import type {
 } from '../data/pharmacyData';
 import type { QuickMedicationInput } from '../utils/pharmacyStorage';
 import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
+import {
+  compressImageFile,
+  estimateDataUrlBytes,
+  formatBytes,
+} from '../utils/imageCompressor';
 
 interface MedicationFormModalProps {
   isOpen: boolean;
@@ -59,7 +64,12 @@ export function MedicationFormModal({
   const [effetsIndesirables, setEffetsIndesirables] = useState('');
   const [phraseFr, setPhraseFr] = useState('');
   const [phraseDarija, setPhraseDarija] = useState('');
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(undefined);
+  const [photoMetaText, setPhotoMetaText] = useState<string | null>(null);
+  const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -90,6 +100,16 @@ export function MedicationFormModal({
       setEffetsIndesirables(initialMedication.effetsIndesirables);
       setPhraseFr(initialMedication.phraseComptoir.fr);
       setPhraseDarija(initialMedication.phraseComptoir.darija);
+      setPhotoDataUrl(initialMedication.photoDataUrl);
+      setPhotoMetaText(
+        initialMedication.photoDataUrl
+          ? `Taille enregistrée : ${formatBytes(
+              estimateDataUrlBytes(initialMedication.photoDataUrl)
+            )}`
+          : null
+      );
+      setPhotoError(null);
+      setIsCompressingPhoto(false);
       setShowAdvanced(false);
     } else {
       setNomCommercial(defaultNomCommercial?.trim() ?? '');
@@ -111,6 +131,10 @@ export function MedicationFormModal({
       setEffetsIndesirables('');
       setPhraseFr('');
       setPhraseDarija('');
+      setPhotoDataUrl(undefined);
+      setPhotoMetaText(null);
+      setPhotoError(null);
+      setIsCompressingPhoto(false);
       setShowAdvanced(false);
     }
   }, [isOpen, initialMedication, fallbackZone, defaultNomCommercial, default3DPrefill]);
@@ -135,6 +159,30 @@ export function MedicationFormModal({
     const initialLetter = nomCommercial.trim().charAt(0).toUpperCase();
     const suggestion = initialLetter ? `${shortPart} · Lettre ${initialLetter}` : shortPart;
     setEmplacementExact(suggestion);
+  };
+
+  const handlePhotoChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPhotoError(null);
+    setIsCompressingPhoto(true);
+    try {
+      const compressed = await compressImageFile(file);
+      setPhotoDataUrl(compressed.dataUrl);
+      const formatLabel = compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG';
+      setPhotoMetaText(
+        `Taille réduite : ${formatBytes(compressed.compressedSizeBytes)} (${formatLabel}, ${compressed.width}×${compressed.height} px · original ${formatBytes(compressed.originalSizeBytes)})`
+      );
+    } catch (err) {
+      setPhotoError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible de compresser cette photo.'
+      );
+    } finally {
+      setIsCompressingPhoto(false);
+      event.target.value = '';
+    }
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -173,6 +221,7 @@ export function MedicationFormModal({
         effetsIndesirables: effetsIndesirables.trim() || undefined,
         phraseFr: phraseFr.trim() || undefined,
         phraseDarija: phraseDarija.trim() || undefined,
+        photoDataUrl,
       },
       initialMedication?.id
     );
@@ -363,6 +412,87 @@ export function MedicationFormModal({
               placeholder="Ex : Au frigo, ordonnance obligatoire, agiter avant emploi..."
               className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-950 placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:focus:border-emerald-400"
             />
+          </div>
+
+          {/* Photo de la boîte / du rayon (optionnelle, compressée localement) */}
+          <div>
+            <span className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+              Photo de la boîte / du rayon{' '}
+              <span className="font-normal text-slate-500">(optionnelle)</span>
+            </span>
+
+            <input
+              ref={photoInputRef}
+              id="med-photo-input"
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoChange}
+              className="sr-only"
+              aria-label="Photo de la boîte ou du rayon"
+            />
+
+            {photoDataUrl ? (
+              <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <img
+                  src={photoDataUrl}
+                  alt="Aperçu compressé de la boîte ou du rayon"
+                  className="h-16 w-16 shrink-0 rounded-lg border border-slate-200 bg-white object-cover dark:border-slate-700"
+                />
+                <div className="min-w-0 flex-1">
+                  {photoMetaText && (
+                    <p
+                      data-testid="med-photo-size-info"
+                      className="font-mono text-[11px] font-bold text-[#047857] tabular-nums dark:text-emerald-400"
+                    >
+                      {photoMetaText}
+                    </p>
+                  )}
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isCompressingPhoto}
+                      onClick={() => photoInputRef.current?.click()}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    >
+                      <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Changer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhotoDataUrl(undefined);
+                        setPhotoMetaText(null);
+                        setPhotoError(null);
+                      }}
+                      className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 dark:border-slate-700 dark:bg-slate-800 dark:text-rose-300"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Retirer</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={isCompressingPhoto}
+                onClick={() => photoInputRef.current?.click()}
+                className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-3.5 text-xs font-bold text-slate-700 transition-colors hover:border-[#047857] hover:bg-emerald-50/40 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-200 dark:hover:border-emerald-400"
+              >
+                <Camera className="h-4 w-4 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                <span>
+                  {isCompressingPhoto
+                    ? 'Compression locale en cours…'
+                    : 'Ajouter une photo (compressée ~40–80 Ko)'}
+                </span>
+              </button>
+            )}
+
+            {photoError && (
+              <p role="alert" className="mt-1.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                {photoError}
+              </p>
+            )}
           </div>
 
           {/* Expandable advanced section */}

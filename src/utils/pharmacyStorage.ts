@@ -15,6 +15,7 @@ import {
   type Pharmacy3DLayoutConfig,
 } from '../data/pharmacy3dLayout';
 import { normalizeText } from './fuzzySearch';
+import { isValidPhotoDataUrl } from './imageCompressor';
 
 export const PHARMACY_STORAGE_KEY = 'officinemap-db-v1';
 
@@ -73,6 +74,7 @@ export interface QuickMedicationInput {
   effetsIndesirables?: string;
   phraseFr?: string;
   phraseDarija?: string;
+  photoDataUrl?: string;
 }
 
 export const ZONE_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
@@ -214,6 +216,9 @@ function sanitizeZone(raw: unknown, index: number): Zone | null {
       typeof obj.astuceStagiaire === 'string' && obj.astuceStagiaire.trim()
         ? obj.astuceStagiaire.trim()
         : 'Vérifiez l’ordre alphabétique et le dosage exact avant délivrance.',
+    photoDataUrl: isValidPhotoDataUrl(obj.photoDataUrl)
+      ? obj.photoDataUrl.trim()
+      : undefined,
   };
 }
 
@@ -352,6 +357,9 @@ function sanitizeMedication(
       typeof obj.alerteVigilance === 'string' && obj.alerteVigilance.trim()
         ? obj.alerteVigilance.trim()
         : undefined,
+    photoDataUrl: isValidPhotoDataUrl(obj.photoDataUrl)
+      ? obj.photoDataUrl.trim()
+      : undefined,
   };
 }
 
@@ -898,5 +906,8 @@ export function createQuickMedication(
         'Vérifier la posologie et les précautions avant délivrance.',
     ],
     questionsPatient: [],
+    photoDataUrl: isValidPhotoDataUrl(input.photoDataUrl)
+      ? input.photoDataUrl.trim()
+      : undefined,
   };
 }

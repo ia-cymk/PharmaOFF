@@ -15,6 +15,7 @@ export interface Zone {
   etageres: string[];
   exemplesFormes: string;
   astuceStagiaire: string;
+  photoDataUrl?: string;
 }
 
 export type MomentPrise = 'À jeun' | 'Pendant repas' | 'Indifférent';
@@ -52,6 +53,7 @@ export interface Medication {
   conseilComptoir: string[];
   questionsPatient: string[];
   alerteVigilance?: string;
+  photoDataUrl?: string;
 }
 
 export const ZONES: Zone[] = [

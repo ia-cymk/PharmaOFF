@@ -1,7 +1,10 @@
+import { useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  Calculator,
   ChevronRight,
+  ClipboardList,
   HeartPulse,
   HelpCircle,
   MapPin,
@@ -10,6 +13,9 @@ import {
 } from 'lucide-react';
 import type { CounterMotive } from '../data/counselingData';
 import type { Medication, Zone } from '../data/pharmacyData';
+import { CounterToolsView } from './CounterToolsView';
+
+export type CounselingSubTab = 'protocols' | 'tools';
 
 interface CounselingViewProps {
   motives: CounterMotive[];
@@ -20,6 +26,8 @@ interface CounselingViewProps {
   onSelectMotive: (motiveId: string) => void;
   onBackToMotives: () => void;
   onOpenMedication: (medication: Medication) => void;
+  onAttachMedicationPhoto?: (medicationId: string, photoDataUrl: string) => void;
+  onAttachZonePhoto?: (zoneId: string, photoDataUrl: string) => void;
 }
 
 function MotiveProtocol({
@@ -201,93 +209,153 @@ export function CounselingView({
   onSelectMotive,
   onBackToMotives,
   onOpenMedication,
+  onAttachMedicationPhoto,
+  onAttachZonePhoto,
 }: CounselingViewProps) {
+  const [subTab, setSubTab] = useState<CounselingSubTab>('protocols');
   const activeMotive = motives.find((m) => m.id === selectedMotiveId) ?? motives[0];
+  const medicationsList = Object.values(medicationsById);
+  const zonesList = Object.values(zonesById);
 
   return (
     <div className="space-y-4">
-      <div className={showMobileDetail ? 'hidden lg:block' : 'block'}>
-        <h1 className="text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl dark:text-white">
-          Conseil comptoir
-        </h1>
-        <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-          Motifs fréquents sans ordonnance : questions clés, signaux d’alerte et produits en rayon.
-        </p>
-      </div>
+      {/* Compact top header + Protocoles | Outils switch */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className={subTab === 'protocols' && showMobileDetail ? 'hidden lg:block' : 'block'}>
+          <h1 className="text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl dark:text-white">
+            {subTab === 'protocols' ? 'Conseil comptoir' : 'Outils comptoir'}
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
+            {subTab === 'protocols'
+              ? 'Motifs fréquents sans ordonnance : questions clés, signaux d’alerte et produits en rayon.'
+              : 'Calculateurs rapides 100 % hors-ligne et compression photo locale.'}
+          </p>
+        </div>
 
-      {showMobileDetail && (
-        <div className="lg:hidden">
+        <div
+          role="tablist"
+          aria-label="Sous-onglets Comptoir"
+          data-testid="counseling-subtab-switch"
+          className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-100 p-1 dark:border-slate-800 dark:bg-slate-900"
+        >
           <button
             type="button"
-            onClick={onBackToMotives}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-800 dark:bg-[#121A26] dark:text-white dark:hover:bg-slate-800"
+            role="tab"
+            aria-selected={subTab === 'protocols'}
+            data-testid="counseling-tab-protocols"
+            onClick={() => setSubTab('protocols')}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              subTab === 'protocols'
+                ? 'bg-white text-slate-950 shadow-xs dark:bg-[#131C2B] dark:text-white'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
           >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            <span>Tous les motifs ({motives.length})</span>
+            <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Protocoles</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subTab === 'tools'}
+            data-testid="counseling-tab-tools"
+            onClick={() => setSubTab('tools')}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 text-xs font-bold transition-colors ${
+              subTab === 'tools'
+                ? 'bg-[#047857] text-white shadow-xs dark:bg-emerald-500 dark:text-slate-950'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+            }`}
+          >
+            <Calculator className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Outils</span>
           </button>
         </div>
-      )}
-
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-        <div
-          data-testid="counseling-motives-list"
-          className={`${
-            showMobileDetail ? 'hidden lg:grid' : 'grid'
-          } grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1`}
-        >
-          {motives.map((motive) => {
-            const isSelected = motive.id === activeMotive.id;
-
-            return (
-              <button
-                key={motive.id}
-                type="button"
-                aria-current={isSelected ? 'true' : undefined}
-                onClick={() => onSelectMotive(motive.id)}
-                className={`group flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border p-4 text-left transition-colors active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
-                  isSelected
-                    ? 'border-[#047857] bg-white ring-2 ring-[#047857]/15 dark:border-emerald-400 dark:bg-[#121A26] dark:ring-emerald-400/20'
-                    : 'border-slate-200/90 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#121A26] dark:hover:border-slate-700'
-                }`}
-              >
-                <div className="min-w-0">
-                  <p className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
-                    {motive.titre}
-                  </p>
-                  <p className="mt-0.5 line-clamp-1 text-xs font-medium text-slate-600 dark:text-slate-400">
-                    {motive.sousTitre}
-                  </p>
-                  <p className="mt-1 font-mono text-[11px] font-semibold text-[#047857] tabular-nums dark:text-emerald-400">
-                    {motive.optionsDelivrance.length}{' '}
-                    {motive.optionsDelivrance.length > 1
-                      ? 'options en rayon'
-                      : 'option en rayon'}
-                  </p>
-                </div>
-
-                <ChevronRight
-                  className="h-5 w-5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200"
-                  aria-hidden="true"
-                />
-              </button>
-            );
-          })}
-        </div>
-
-        <div
-          data-testid="counseling-protocol-pane"
-          className={`${showMobileDetail ? 'block' : 'hidden lg:block'} lg:col-span-7`}
-        >
-          {activeMotive && (
-            <MotiveProtocol
-              motive={activeMotive}
-              medicationsById={medicationsById}
-              zonesById={zonesById}
-              onOpenMedication={onOpenMedication}
-            />
-          )}
-        </div>
       </div>
+
+      {subTab === 'tools' ? (
+        <CounterToolsView
+          medications={medicationsList}
+          zones={zonesList}
+          onAttachMedicationPhoto={onAttachMedicationPhoto}
+          onAttachZonePhoto={onAttachZonePhoto}
+        />
+      ) : (
+        <>
+          {showMobileDetail && (
+            <div className="lg:hidden">
+              <button
+                type="button"
+                onClick={onBackToMotives}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-sm font-bold text-slate-900 transition-colors hover:bg-slate-50 active:scale-[0.98] dark:border-slate-800 dark:bg-[#121A26] dark:text-white dark:hover:bg-slate-800"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Tous les motifs ({motives.length})</span>
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div
+              data-testid="counseling-motives-list"
+              className={`${
+                showMobileDetail ? 'hidden lg:grid' : 'grid'
+              } grid-cols-1 gap-2.5 sm:grid-cols-2 lg:col-span-5 lg:grid-cols-1`}
+            >
+              {motives.map((motive) => {
+                const isSelected = motive.id === activeMotive.id;
+
+                return (
+                  <button
+                    key={motive.id}
+                    type="button"
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => onSelectMotive(motive.id)}
+                    className={`group flex min-h-[64px] w-full items-center justify-between gap-3 rounded-2xl border p-4 text-left transition-colors active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
+                      isSelected
+                        ? 'border-[#047857] bg-white ring-2 ring-[#047857]/15 dark:border-emerald-400 dark:bg-[#121A26] dark:ring-emerald-400/20'
+                        : 'border-slate-200/90 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-[#121A26] dark:hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-base font-extrabold tracking-tight text-slate-950 dark:text-white">
+                        {motive.titre}
+                      </p>
+                      <p className="mt-0.5 line-clamp-1 text-xs font-medium text-slate-600 dark:text-slate-400">
+                        {motive.sousTitre}
+                      </p>
+                      <p className="mt-1 font-mono text-[11px] font-semibold text-[#047857] tabular-nums dark:text-emerald-400">
+                        {motive.optionsDelivrance.length}{' '}
+                        {motive.optionsDelivrance.length > 1
+                          ? 'options en rayon'
+                          : 'option en rayon'}
+                      </p>
+                    </div>
+
+                    <ChevronRight
+                      className="h-5 w-5 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700 dark:group-hover:text-slate-200"
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              data-testid="counseling-protocol-pane"
+              className={`${showMobileDetail ? 'block' : 'hidden lg:block'} lg:col-span-7`}
+            >
+              {activeMotive && (
+                <MotiveProtocol
+                  motive={activeMotive}
+                  medicationsById={medicationsById}
+                  zonesById={zonesById}
+                  onOpenMedication={onOpenMedication}
+                />
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

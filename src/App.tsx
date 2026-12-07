@@ -637,6 +637,7 @@ export default function App() {
           fr: input.phraseFr || prev.phraseComptoir.fr,
           darija: input.phraseDarija || prev.phraseComptoir.darija,
         },
+        photoDataUrl: input.photoDataUrl,
       };
 
       setPharmacyData((curr) => ({
@@ -981,6 +982,22 @@ export default function App() {
             }}
             onBackToMotives={() => setShowMobileCounselingDetail(false)}
             onOpenMedication={(med) => setSheetMed(med)}
+            onAttachMedicationPhoto={(medicationId, photoDataUrl) => {
+              setPharmacyData((curr) => ({
+                ...curr,
+                medications: curr.medications.map((m) =>
+                  m.id === medicationId ? { ...m, photoDataUrl } : m
+                ),
+              }));
+            }}
+            onAttachZonePhoto={(zoneId, photoDataUrl) => {
+              setPharmacyData((curr) => ({
+                ...curr,
+                zones: curr.zones.map((z) =>
+                  z.id === zoneId ? { ...z, photoDataUrl } : z
+                ),
+              }));
+            }}
           />
         </main>
       )}

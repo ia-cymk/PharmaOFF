@@ -477,6 +477,16 @@ export function PharmacyPlanView({
             </div>
 
             <div className="space-y-4 p-5">
+              {activeZone.photoDataUrl && (
+                <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/50">
+                  <img
+                    src={activeZone.photoDataUrl}
+                    alt={`Photo du meuble ${activeZone.nom}`}
+                    className="max-h-48 w-full object-cover"
+                  />
+                </div>
+              )}
+
               {/* Sorting rule */}
               <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-900/70">
                 <div className="flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white">

@@ -258,6 +258,17 @@ export function MedicationDetailContent({
           </p>
         </div>
 
+        {/* Optional Photo of Box / Shelf */}
+        {medication.photoDataUrl && (
+          <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/50">
+            <img
+              src={medication.photoDataUrl}
+              alt={`Photo de ${medication.nomCommercial} / rayon`}
+              className="max-h-52 w-full object-cover"
+            />
+          </div>
+        )}
+
         {/* Unified Hairline 2x2 Delivery Summary Strip (no 4-card clutter) */}
         <div
           aria-label="Points clés de délivrance"
