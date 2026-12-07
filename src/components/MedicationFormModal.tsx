@@ -8,7 +8,14 @@ import type {
   StatutOrdonnance,
   Zone,
 } from '../data/pharmacyData';
-import { formatShelfSectionLabel } from '../data/pharmacy3dLayout';
+import {
+  GRID_9X4_SHELVES,
+  GRID_9X4_UNIT_IDS,
+  deriveColonneFromLegacy,
+  formatGridCellLabel,
+  formatShelfSectionLabel,
+  sanitizeColonne,
+} from '../data/pharmacy3dLayout';
 import type { QuickMedicationInput } from '../utils/pharmacyStorage';
 import type { PlaceMedication3DPrefill } from './Pharmacy3DMap';
 import {
@@ -50,6 +57,9 @@ export function MedicationFormModal({
   const [dci, setDci] = useState('');
   const [zoneId, setZoneId] = useState(fallbackZone);
   const [emplacementExact, setEmplacementExact] = useState('');
+  const [furniture3dId, setFurniture3dId] = useState<string | undefined>(undefined);
+  const [colonne, setColonne] = useState<1 | 2 | 3 | 4>(1);
+  const [compartmentIndex, setCompartmentIndex] = useState<number>(1);
   const [sectionEtagere, setSectionEtagere] = useState<ShelfSection | undefined>(undefined);
   const [noteRapide, setNoteRapide] = useState('');
 
@@ -74,6 +84,19 @@ export function MedicationFormModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
+  const GRID_UNIT_LABELS: Record<string, string> = {
+    'placard-1-gauche': 'Placard 1-Gauche',
+    'placard-2-droite-face-droite': 'Placard 2-Droite (Face Droite)',
+    'arriere-gauche-arriere': 'Bloc Arrière-Gauche (Face Arrière)',
+  };
+
+  const resolveDefaultUnitForZone = (targetZoneId: string, preferredUnitId?: string) => {
+    if (preferredUnitId) return preferredUnitId;
+    if (targetZoneId === 'atb-az') return 'placard-1-gauche';
+    if (targetZoneId === 'sirops') return 'arriere-gauche-arriere';
+    return undefined;
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     setErrorMsg(null);
@@ -82,6 +105,18 @@ export function MedicationFormModal({
       setDci(initialMedication.dci === 'Non précisée' ? '' : initialMedication.dci);
       setZoneId(initialMedication.zoneId);
       setEmplacementExact(initialMedication.emplacementExact);
+      const initUnit = resolveDefaultUnitForZone(
+        initialMedication.zoneId,
+        initialMedication.furniture3dId
+      );
+      setFurniture3dId(initUnit);
+      setColonne(
+        sanitizeColonne(initialMedication.colonne) ??
+          deriveColonneFromLegacy(initialMedication.sectionEtagere, 1)
+      );
+      setCompartmentIndex(
+        Math.max(1, Math.min(GRID_9X4_SHELVES, initialMedication.compartmentIndex ?? 1))
+      );
       setSectionEtagere(initialMedication.sectionEtagere);
       setNoteRapide(initialMedication.regleParticuliere ?? '');
       setDosage(initialMedication.dosage === 'Standard' ? '' : initialMedication.dosage);
@@ -120,6 +155,12 @@ export function MedicationFormModal({
       setDci('');
       setZoneId(fallbackZone);
       setEmplacementExact(default3DPrefill?.emplacementExact ?? '');
+      const initUnit = resolveDefaultUnitForZone(fallbackZone, default3DPrefill?.furniture3dId);
+      setFurniture3dId(initUnit);
+      setColonne(sanitizeColonne(default3DPrefill?.colonne) ?? 1);
+      setCompartmentIndex(
+        Math.max(1, Math.min(GRID_9X4_SHELVES, default3DPrefill?.compartmentIndex ?? 1))
+      );
       setSectionEtagere(default3DPrefill?.sectionEtagere);
       setNoteRapide('');
       setDosage('');
@@ -147,6 +188,16 @@ export function MedicationFormModal({
   if (!isOpen) return null;
 
   const selectedZone = sortedZones.find((z) => z.id === zoneId) ?? sortedZones[0];
+  const isGridTarget = Boolean(furniture3dId && GRID_9X4_UNIT_IDS.has(furniture3dId));
+
+  const syncGridEmplacement = (unitId: string, nextCol: 1 | 2 | 3 | 4, nextEt: number) => {
+    const unitLabel = GRID_UNIT_LABELS[unitId] ?? 'Rayon 9×4';
+    const initialLetter = nomCommercial.trim().charAt(0).toUpperCase();
+    const cellLabel = formatGridCellLabel(nextCol, nextEt);
+    setEmplacementExact(
+      initialLetter ? `${unitLabel} · ${cellLabel} · Lettre ${initialLetter}` : `${unitLabel} · ${cellLabel}`
+    );
+  };
 
   const handleSelectZone = (nextZone: Zone) => {
     setZoneId(nextZone.id);
@@ -155,6 +206,28 @@ export function MedicationFormModal({
     }
     if (!isEditing && nextZone.id === 'tableaux') {
       setOrdonnance('Ordonnance / Tableau A');
+    }
+    if (nextZone.id === 'atb-az') {
+      setFurniture3dId('placard-1-gauche');
+      if (!emplacementExact.trim() || emplacementExact.includes('Col.')) {
+        syncGridEmplacement('placard-1-gauche', colonne, compartmentIndex);
+      }
+    } else if (nextZone.id === 'sirops') {
+      setFurniture3dId('arriere-gauche-arriere');
+      if (!emplacementExact.trim() || emplacementExact.includes('Col.')) {
+        syncGridEmplacement('arriere-gauche-arriere', colonne, compartmentIndex);
+      }
+    } else if (nextZone.id === 'pommades') {
+      const keepRightFace =
+        furniture3dId === 'placard-2-droite-face-droite' ||
+        default3DPrefill?.furniture3dId === 'placard-2-droite-face-droite';
+      setFurniture3dId(keepRightFace ? 'placard-2-droite-face-droite' : 'arriere-droite');
+    } else if (initialMedication && nextZone.id === initialMedication.zoneId) {
+      setFurniture3dId(initialMedication.furniture3dId);
+    } else if (default3DPrefill && nextZone.id === default3DPrefill.zoneId) {
+      setFurniture3dId(default3DPrefill.furniture3dId);
+    } else {
+      setFurniture3dId(undefined);
     }
   };
 
@@ -197,6 +270,29 @@ export function MedicationFormModal({
       return;
     }
 
+    const zoneChanged = Boolean(initialMedication && zoneId !== initialMedication.zoneId);
+    const resolvedUnitId = isGridTarget
+      ? furniture3dId
+      : zoneChanged
+      ? furniture3dId
+      : initialMedication
+      ? initialMedication.furniture3dId
+      : default3DPrefill?.furniture3dId;
+    const resolvedCompartmentType = isGridTarget
+      ? ('shelf' as const)
+      : zoneChanged
+      ? undefined
+      : initialMedication
+      ? initialMedication.compartmentType
+      : default3DPrefill?.compartmentType;
+    const resolvedCompartmentIndex = isGridTarget
+      ? compartmentIndex
+      : zoneChanged
+      ? undefined
+      : initialMedication
+      ? initialMedication.compartmentIndex
+      : default3DPrefill?.compartmentIndex;
+
     onSave(
       {
         id: initialMedication?.id,
@@ -207,16 +303,11 @@ export function MedicationFormModal({
         classeTherapeutique: classeTherapeutique.trim() || undefined,
         zoneId,
         emplacementExact: emplacementExact.trim(),
-        furniture3dId: initialMedication
-          ? initialMedication.furniture3dId
-          : default3DPrefill?.furniture3dId,
-        compartmentType: initialMedication
-          ? initialMedication.compartmentType
-          : default3DPrefill?.compartmentType,
-        compartmentIndex: initialMedication
-          ? initialMedication.compartmentIndex
-          : default3DPrefill?.compartmentIndex,
-        sectionEtagere,
+        furniture3dId: resolvedUnitId,
+        compartmentType: resolvedCompartmentType,
+        compartmentIndex: resolvedCompartmentIndex,
+        colonne: isGridTarget ? colonne : undefined,
+        sectionEtagere: isGridTarget ? undefined : sectionEtagere,
         noteRapide: noteRapide.trim() || undefined,
         momentPrise,
         frigo,
@@ -401,39 +492,166 @@ export function MedicationFormModal({
             )}
           </div>
 
-          {/* Position horizontale sur l'étagère (Gauche · Milieu · Droite) */}
-          <div>
-            <span className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
-              Position sur l’étagère en 3D{' '}
-              <span className="font-normal text-slate-500">(optionnelle)</span>
-            </span>
-            <div
-              role="group"
-              aria-label="Position horizontale sur l'étagère en 3D"
-              className="grid grid-cols-3 gap-2"
-            >
-              {(['gauche', 'milieu', 'droite'] as const).map((sec) => {
-                const isSelected = sectionEtagere === sec;
-                return (
-                  <button
-                    key={sec}
-                    type="button"
-                    aria-pressed={isSelected}
-                    onClick={() =>
-                      setSectionEtagere((prev) => (prev === sec ? undefined : sec))
-                    }
-                    className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors active:scale-[0.98] ${
-                      isSelected
-                        ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
-                    }`}
-                  >
-                    {formatShelfSectionLabel(sec)}
-                  </button>
-                );
-              })}
+          {/* Optional cabinet face selector when Zone = Pommades (Bloc Arrière-Droite vs Placard 2-Droite Face Droite 9×4) */}
+          {zoneId === 'pommades' && (
+            <div>
+              <span className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Meuble en 3D
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'arriere-droite', label: 'Bloc Arrière-Droite' },
+                    {
+                      id: 'placard-2-droite-face-droite',
+                      label: 'Placard 2-D (Face Droite 9×4)',
+                    },
+                  ] as const
+                ).map((opt) => {
+                  const selected =
+                    opt.id === 'placard-2-droite-face-droite'
+                      ? furniture3dId === 'placard-2-droite-face-droite'
+                      : furniture3dId !== 'placard-2-droite-face-droite';
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setFurniture3dId(opt.id);
+                        if (opt.id === 'placard-2-droite-face-droite') {
+                          syncGridEmplacement(opt.id, colonne, compartmentIndex);
+                        }
+                      }}
+                      className={`min-h-[42px] rounded-xl border-2 px-2.5 text-xs font-bold transition-colors ${
+                        selected
+                          ? 'border-[#B45309] bg-amber-50 text-amber-950 dark:border-amber-400 dark:bg-amber-950/50 dark:text-amber-100'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
+
+          {/* Tactile 9×4 Grid Selector (Colonne 4..1 Left->Right & Étagère 1..9 Top->Bottom) or Standard Shelf Section */}
+          {isGridTarget && furniture3dId ? (
+            <div
+              data-testid="med-form-grid-9x4-selector"
+              className="space-y-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-3.5 dark:border-emerald-900/50 dark:bg-emerald-950/20"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                  Case exacte (Grille 9 × 4)
+                </span>
+                <span className="font-mono text-xs font-extrabold text-[#047857] tabular-nums dark:text-emerald-400">
+                  {formatGridCellLabel(colonne, compartmentIndex)}
+                </span>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                  Colonne (de droite 1 → gauche 4 face au meuble)
+                </span>
+                <div
+                  role="group"
+                  aria-label="Colonne 1 à 4 de droite à gauche"
+                  className="grid grid-cols-4 gap-1.5"
+                >
+                  {([4, 3, 2, 1] as const).map((col) => {
+                    const active = colonne === col;
+                    return (
+                      <button
+                        key={`form-col-${col}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setColonne(col);
+                          syncGridEmplacement(furniture3dId, col, compartmentIndex);
+                        }}
+                        className={`min-h-[44px] rounded-xl border-2 font-mono text-xs font-extrabold tabular-nums transition-colors active:scale-[0.98] ${
+                          active
+                            ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                            : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
+                      >
+                        {col === 4 ? 'Col. 4 (G)' : col === 1 ? 'Col. 1 (D)' : `Col. ${col}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <span className="mb-1.5 block text-[11px] font-bold text-slate-600 dark:text-slate-400">
+                  Étagère (de haut 1 → bas 9)
+                </span>
+                <div
+                  role="group"
+                  aria-label="Étagère 1 à 9 de haut en bas"
+                  className="grid grid-cols-5 gap-1.5 sm:grid-cols-9"
+                >
+                  {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((shelf) => {
+                    const active = compartmentIndex === shelf;
+                    return (
+                      <button
+                        key={`form-et-${shelf}`}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setCompartmentIndex(shelf);
+                          syncGridEmplacement(furniture3dId, colonne, shelf);
+                        }}
+                        className={`min-h-[44px] rounded-xl border-2 font-mono text-xs font-extrabold tabular-nums transition-colors active:scale-[0.98] ${
+                          active
+                            ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                            : 'border-slate-200 bg-white text-slate-800 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                        }`}
+                      >
+                        Ét. {shelf}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <span className="mb-1.5 block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Position sur l’étagère en 3D{' '}
+                <span className="font-normal text-slate-500">(optionnelle)</span>
+              </span>
+              <div
+                role="group"
+                aria-label="Position horizontale sur l'étagère en 3D"
+                className="grid grid-cols-3 gap-2"
+              >
+                {(['gauche', 'milieu', 'droite'] as const).map((sec) => {
+                  const isSelected = sectionEtagere === sec;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() =>
+                        setSectionEtagere((prev) => (prev === sec ? undefined : sec))
+                      }
+                      className={`min-h-[42px] rounded-xl border-2 text-xs font-extrabold transition-colors active:scale-[0.98] ${
+                        isSelected
+                          ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      {formatShelfSectionLabel(sec)}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Note rapide */}
           <div>

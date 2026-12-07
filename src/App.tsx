@@ -628,6 +628,7 @@ export default function App() {
         furniture3dId: input.furniture3dId ?? prev.furniture3dId,
         compartmentType: input.compartmentType ?? prev.compartmentType,
         compartmentIndex: input.compartmentIndex ?? prev.compartmentIndex,
+        colonne: input.colonne,
         sectionEtagere: input.sectionEtagere,
         regleParticuliere: input.noteRapide || undefined,
         momentPrise: input.momentPrise ?? prev.momentPrise,
@@ -694,6 +695,7 @@ export default function App() {
           furniture3dId: destination.furniture3dId,
           compartmentType: destination.compartmentType,
           compartmentIndex: destination.compartmentIndex,
+          colonne: destination.colonne,
           sectionEtagere: destination.sectionEtagere,
           frigo: destination.zoneId === 'frigo',
         };

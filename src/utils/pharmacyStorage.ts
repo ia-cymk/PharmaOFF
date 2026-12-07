@@ -10,7 +10,11 @@ import {
   type Zone,
 } from '../data/pharmacyData';
 import {
+  GRID_9X4_UNIT_IDS,
   cloneDefault3DLayout,
+  deriveColonneFromLegacy,
+  isGridCabinetUnit,
+  sanitizeColonne,
   sanitizePharmacy3DLayout,
   type CompartmentType,
   type Pharmacy3DLayoutConfig,
@@ -65,6 +69,7 @@ export interface QuickMedicationInput {
   furniture3dId?: string;
   compartmentType?: CompartmentType;
   compartmentIndex?: number;
+  colonne?: number;
   sectionEtagere?: ShelfSection;
   noteRapide?: string;
   momentPrise?: MomentPrise;
@@ -323,6 +328,7 @@ function sanitizeMedication(
       obj.compartmentIndex >= 1
         ? Math.round(obj.compartmentIndex)
         : undefined,
+    colonne: sanitizeColonne(obj.colonne),
     sectionEtagere:
       obj.sectionEtagere === 'gauche' ||
       obj.sectionEtagere === 'milieu' ||
@@ -429,6 +435,96 @@ function migrateFrigoMedicationTo3DFrigo(med: Medication): Medication {
   };
 }
 
+function isGridUnitTarget(
+  med: Medication,
+  layout?: Pharmacy3DLayoutConfig
+): boolean {
+  if (med.furniture3dId) {
+    if (GRID_9X4_UNIT_IDS.has(med.furniture3dId)) return true;
+    const unit = layout?.units.find((u) => u.id === med.furniture3dId);
+    if (unit && isGridCabinetUnit(unit)) return true;
+    return false;
+  }
+  return (
+    med.zoneId === 'atb-az' ||
+    med.zoneId === 'sirops' ||
+    /placard\s*1[-\s]?gauche|face\s*droite|placard\s*3|arri[eè]re[-\s]?gauche.*arri[eè]re/i.test(
+      med.emplacementExact
+    )
+  );
+}
+
+function applyBackwardCompatibleColonneDefaults(
+  med: Medication,
+  layout?: Pharmacy3DLayoutConfig
+): Medication {
+  const validCol = sanitizeColonne(med.colonne);
+  if (validCol !== undefined) {
+    return validCol === med.colonne ? med : { ...med, colonne: validCol };
+  }
+  if (!isGridUnitTarget(med, layout)) {
+    return med;
+  }
+  return {
+    ...med,
+    colonne: deriveColonneFromLegacy(med.sectionEtagere, 1),
+  };
+}
+
+function migrateGridMedicationsToV5(
+  med: Medication,
+  defaultMedsById: Map<string, Medication>,
+  layout: Pharmacy3DLayoutConfig
+): Medication {
+  const defaultSample = defaultMedsById.get(med.id);
+
+  // Built-in Sirops samples move cleanly from Placard 2-Droite (Face Droite) / Placard 3 -> Face Arrière du Bloc Arrière-Gauche (9×4)
+  if (
+    defaultSample &&
+    med.zoneId === 'sirops' &&
+    defaultSample.furniture3dId === 'arriere-gauche-arriere' &&
+    (!med.furniture3dId ||
+      med.furniture3dId === 'placard-2-droite-face-droite' ||
+      med.furniture3dId === 'placard-3') &&
+    /placard\s*2[-\s]?droite|placard\s*3|etagere|arriere[-\s]?gauche/i.test(
+      normalizeText(med.emplacementExact)
+    )
+  ) {
+    return {
+      ...med,
+      furniture3dId: defaultSample.furniture3dId,
+      compartmentType: defaultSample.compartmentType,
+      compartmentIndex: defaultSample.compartmentIndex,
+      colonne: defaultSample.colonne,
+      emplacementExact: defaultSample.emplacementExact,
+    };
+  }
+
+  // Built-in ATB samples on Placard 1-Gauche gain their default 9×4 colonne if untouched
+  if (
+    defaultSample &&
+    med.zoneId === 'atb-az' &&
+    med.furniture3dId === 'placard-1-gauche' &&
+    med.colonne === undefined
+  ) {
+    const usesLegacyDefaultText =
+      !med.emplacementExact.includes('Col.') &&
+      /placard\s*1[-\s]?gauche/i.test(normalizeText(med.emplacementExact));
+    return {
+      ...med,
+      compartmentIndex: usesLegacyDefaultText
+        ? defaultSample.compartmentIndex
+        : med.compartmentIndex,
+      colonne: defaultSample.colonne ?? 1,
+      emplacementExact: usesLegacyDefaultText
+        ? defaultSample.emplacementExact
+        : med.emplacementExact,
+    };
+  }
+
+  return applyBackwardCompatibleColonneDefaults(med, layout);
+}
+
 export function loadPharmacyData(
   storage?: Pick<Storage, 'getItem'> | null
 ): PharmacyStateData {
@@ -465,36 +561,66 @@ export function loadPharmacyData(
     const needsV2DemoMigration = numericLayoutVersion < 2;
     const needsV3Migration = numericLayoutVersion < 3;
     const needsV4Migration = numericLayoutVersion < 4;
+    const needsV5Migration = numericLayoutVersion < 5;
 
-    // Migrate zones cleanly for v3 (Sirops) and v4 (Frigo 3D + new Tableaux zone)
+    // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux) and v5 (3× 9×4 grid cabinets)
     let migratedZones = zones.map((z) => {
+      let nextZone = z;
       if (
         needsV3Migration &&
-        z.id === 'sirops' &&
-        z.descriptionPhysique === 'Rayonnage bas mural à droite du comptoir, étagères profondes'
+        nextZone.id === 'sirops' &&
+        nextZone.descriptionPhysique === 'Rayonnage bas mural à droite du comptoir, étagères profondes'
       ) {
-        return {
-          ...z,
+        nextZone = {
+          ...nextZone,
           descriptionPhysique: 'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit',
         };
       }
-      if (needsV4Migration && z.id === 'frigo') {
+      if (needsV4Migration && nextZone.id === 'frigo') {
         const defaultFrigo = ZONES.find((dz) => dz.id === 'frigo');
         if (defaultFrigo) {
           const hasLegacyDesc =
-            z.descriptionPhysique ===
+            nextZone.descriptionPhysique ===
             'Réfrigérateur vitré médical (2°C – 8°C) au fond à gauche du comptoir';
-          return {
-            ...z,
-            couleur: z.couleur === '#0369A1' ? defaultFrigo.couleur : z.couleur,
+          nextZone = {
+            ...nextZone,
+            couleur: nextZone.couleur === '#0369A1' ? defaultFrigo.couleur : nextZone.couleur,
             descriptionPhysique: hasLegacyDesc
               ? defaultFrigo.descriptionPhysique
-              : z.descriptionPhysique,
-            etageres: hasLegacyDesc ? [...defaultFrigo.etageres] : z.etageres,
+              : nextZone.descriptionPhysique,
+            etageres: hasLegacyDesc ? [...defaultFrigo.etageres] : nextZone.etageres,
           };
         }
       }
-      return z;
+      if (needsV5Migration && nextZone.id === 'sirops') {
+        const defaultSirops = ZONES.find((dz) => dz.id === 'sirops');
+        if (
+          defaultSirops &&
+          (nextZone.descriptionPhysique ===
+            'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit' ||
+            nextZone.descriptionPhysique ===
+              'Rayonnage bas mural à droite du comptoir, étagères profondes')
+        ) {
+          nextZone = {
+            ...nextZone,
+            descriptionPhysique: defaultSirops.descriptionPhysique,
+          };
+        }
+      }
+      if (needsV5Migration && nextZone.id === 'pommades') {
+        const defaultPommades = ZONES.find((dz) => dz.id === 'pommades');
+        if (
+          defaultPommades &&
+          nextZone.descriptionPhysique ===
+            'Bloc Arrière-Droite — 6 niveaux + 2 tiroirs bas pour tubes & pommades'
+        ) {
+          nextZone = {
+            ...nextZone,
+            descriptionPhysique: defaultPommades.descriptionPhysique,
+          };
+        }
+      }
+      return nextZone;
     });
 
     if (needsV4Migration && !migratedZones.some((z) => z.id === 'tableaux')) {
@@ -514,6 +640,8 @@ export function loadPharmacyData(
 
     const validZoneIds = new Set(migratedZones.map((z) => z.id));
     const fallbackZoneId = migratedZones[0].id;
+    const sanitizedLayout3d = sanitizePharmacy3DLayout(parsed.layout3d, validZoneIds);
+    const defaultMedsById = new Map(MEDICATIONS.map((m) => [m.id, m]));
 
     const LEGACY_DEMO_LOCATION_MAP: Record<string, string> = {
       'Comptoir 1 · Tiroir rapide 1 · Lettre D': 'Tiroir Comptoir 1 · Module vert · Lettre D',
@@ -541,7 +669,10 @@ export function loadPharmacyData(
         if (needsV4Migration) {
           nextMed = migrateFrigoMedicationTo3DFrigo(nextMed);
         }
-        return nextMed;
+        if (needsV5Migration) {
+          nextMed = migrateGridMedicationsToV5(nextMed, defaultMedsById, sanitizedLayout3d);
+        }
+        return applyBackwardCompatibleColonneDefaults(nextMed, sanitizedLayout3d);
       });
 
     // On v4 upgrade, add the default Moroccan Tableaux examples if missing while preserving all user meds
@@ -570,7 +701,7 @@ export function loadPharmacyData(
           : 'Mon Officine',
       zones: migratedZones,
       medications,
-      layout3d: sanitizePharmacy3DLayout(parsed.layout3d, validZoneIds),
+      layout3d: sanitizedLayout3d,
       favoriteIds: resolveInitialFavoriteIds(parsed.favoriteIds, validMedIds),
     };
   } catch {
@@ -658,12 +789,19 @@ export function parseAndValidatePharmacyImport(
         .sort((a, b) => a.ordre - b.ordre)
     : [];
 
+  const validZoneIds = zones.length > 0 ? new Set(zones.map((z) => z.id)) : undefined;
+  const layout3d = obj.layout3d
+    ? sanitizePharmacy3DLayout(obj.layout3d, validZoneIds)
+    : undefined;
+
   const fallbackZoneId = zones[0]?.id ?? 'general-az';
   const medications = hasMedsKey
     ? (obj.medications as unknown[])
         .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
         .filter((m): m is Medication => m !== null)
-        .map((m) => migrateMedicationFromPlacard3(m))
+        .map((m) =>
+          applyBackwardCompatibleColonneDefaults(migrateMedicationFromPlacard3(m), layout3d)
+        )
     : [];
 
   if (zones.length === 0 && medications.length === 0) {
@@ -672,11 +810,6 @@ export function parseAndValidatePharmacyImport(
       error: 'Le fichier ne contient aucune zone ni aucun médicament valide.',
     };
   }
-
-  const validZoneIds = zones.length > 0 ? new Set(zones.map((z) => z.id)) : undefined;
-  const layout3d = obj.layout3d
-    ? sanitizePharmacy3DLayout(obj.layout3d, validZoneIds)
-    : undefined;
 
   const favoriteIds = Array.isArray(obj.favoriteIds)
     ? sanitizeFavoriteIds(obj.favoriteIds)
@@ -717,9 +850,16 @@ export function mergePharmacyData(
     const validZoneIds = new Set(nextZones.map((z) => z.id));
     const fallbackZoneId = nextZones[0]?.id ?? 'general-az';
 
+    const nextLayout3d = sanitizePharmacy3DLayout(
+      incoming.layout3d ?? current.layout3d,
+      validZoneIds
+    );
     const nextMeds = incoming.medications.map((m) => {
       const normalized = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
-      return migrateMedicationFromPlacard3(normalized);
+      return applyBackwardCompatibleColonneDefaults(
+        migrateMedicationFromPlacard3(normalized),
+        nextLayout3d
+      );
     });
     const validMedIds = new Set(nextMeds.map((m) => m.id));
 
@@ -727,10 +867,7 @@ export function mergePharmacyData(
       pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
       zones: nextZones,
       medications: nextMeds,
-      layout3d: sanitizePharmacy3DLayout(
-        incoming.layout3d ?? current.layout3d,
-        validZoneIds
-      ),
+      layout3d: nextLayout3d,
       favoriteIds: resolveInitialFavoriteIds(incoming.favoriteIds, validMedIds),
       stats: {
         zonesAdded: nextZones.length,
@@ -763,9 +900,17 @@ export function mergePharmacyData(
   let medsAdded = 0;
   let medsUpdated = 0;
 
+  const nextLayout3d = sanitizePharmacy3DLayout(
+    incoming.layout3d ?? current.layout3d,
+    validZoneIds
+  );
+
   for (const m of incoming.medications) {
-    const normalizedMed = migrateMedicationFromPlacard3(
-      validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }
+    const normalizedMed = applyBackwardCompatibleColonneDefaults(
+      migrateMedicationFromPlacard3(
+        validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId }
+      ),
+      nextLayout3d
     );
     if (medMap.has(normalizedMed.id)) {
       medsUpdated += 1;
@@ -786,10 +931,7 @@ export function mergePharmacyData(
     pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
     zones: nextZones,
     medications: nextMeds,
-    layout3d: sanitizePharmacy3DLayout(
-      incoming.layout3d ?? current.layout3d,
-      validZoneIds
-    ),
+    layout3d: nextLayout3d,
     favoriteIds: mergedFavorites,
     stats: {
       zonesAdded,
@@ -885,6 +1027,7 @@ export function createQuickMedication(
     furniture3dId: input.furniture3dId,
     compartmentType: input.compartmentType,
     compartmentIndex: input.compartmentIndex,
+    colonne: sanitizeColonne(input.colonne),
     sectionEtagere:
       input.sectionEtagere === 'gauche' ||
       input.sectionEtagere === 'milieu' ||

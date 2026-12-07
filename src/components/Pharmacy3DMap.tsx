@@ -39,10 +39,14 @@ import {
 } from 'lucide-react';
 import {
   CAMERA_PRESETS,
+  GRID_9X4_COLUMNS,
+  GRID_9X4_SHELVES,
   buildGuidanceRouteInfo,
   formatCompact3DLocationBadge,
+  formatCompactGridCellLabel,
   formatCompartmentName,
   formatFull3DLocation,
+  formatGridCellLabel,
   formatShelfSectionLabel,
   getCameraPresetForUnit,
   getCameraViewForUnit,
@@ -50,7 +54,9 @@ import {
   getShelfSectionOffsetRatio,
   getUnitZoneColor,
   isGlassDisplayUnit,
+  isGridCabinetUnit,
   resolveMedication3DLocation,
+  sanitizeColonne,
   sanitizeShelfSection,
   type AisleId,
   type CameraPresetId,
@@ -79,6 +85,7 @@ export interface SelectedCompartmentState {
   unitId: string;
   compartmentType: CompartmentType;
   compartmentIndex: number;
+  colonne?: number;
 }
 
 export interface PlaceMedication3DPrefill {
@@ -87,6 +94,7 @@ export interface PlaceMedication3DPrefill {
   furniture3dId: string;
   compartmentType: CompartmentType;
   compartmentIndex: number;
+  colonne?: number;
   sectionEtagere?: ShelfSection;
 }
 
@@ -453,12 +461,13 @@ function computeWalkPoseForCompartment(
     standX = THREE.MathUtils.clamp(tx, -2.0, 2.0);
     standZ = unit.position.z - unit.dimensions.depth / 2 - 0.85;
   } else if (unit.type === 'back_block') {
+    const fz = Math.cos(unit.rotationY);
     standX = THREE.MathUtils.clamp(
       tx,
       unit.position.x - unit.dimensions.width / 2 + 0.25,
       unit.position.x + unit.dimensions.width / 2 - 0.25
     );
-    standZ = unit.position.z + unit.dimensions.depth / 2 + 0.92;
+    standZ = unit.position.z + fz * (unit.dimensions.depth / 2 + 0.92);
   } else if (unit.type === 'parapharmacy') {
     standX = unit.position.x + unit.dimensions.depth / 2 + 1.25;
     standZ = THREE.MathUtils.clamp(tz, 1.3, 4.9);
@@ -529,8 +538,9 @@ function computeCompartmentFocusView(
   section?: ShelfSection
 ): { position: Vector3Tuple; target: Vector3Tuple } {
   unitGroup.updateMatrixWorld(true);
+  const isGridCell = comp.colonne !== undefined;
   const sectionOffsetX =
-    comp.compartmentType === 'shelf' && section
+    !isGridCell && comp.compartmentType === 'shelf' && section
       ? comp.slotWidth * getShelfSectionOffsetRatio(section)
       : 0;
   _scratchSectionLocal.set(
@@ -553,7 +563,11 @@ function computeCompartmentFocusView(
 
   if (unit.type === 'aisle_cabinet') {
     const isOpenRightFace = unit.aisle === 'allee-3';
-    const faceDist = isOpenRightFace
+    const faceDist = isGridCell
+      ? isOpenRightFace
+        ? THREE.MathUtils.clamp(baseDist * 0.95, 1.0, 2.05)
+        : THREE.MathUtils.clamp(baseDist * 0.92, 0.95, 1.9)
+      : isOpenRightFace
       ? THREE.MathUtils.clamp(baseDist * 0.88, 1.05, 2.55)
       : THREE.MathUtils.clamp(baseDist * 0.76, 1.0, 2.25);
     return {
@@ -692,18 +706,23 @@ export function Pharmacy3DMap({
   const [sheetSearchQuery, setSheetSearchQuery] = useState('');
   const [sheetSortOrder, setSheetSortOrder] = useState<'asc' | 'desc'>('asc');
   const [sheetSectionFilter, setSheetSectionFilter] = useState<'all' | ShelfSection>('all');
+  const [showWholeUnitMeds, setShowWholeUnitMeds] = useState(false);
 
   // Batch Add form state
   const [batchNom, setBatchNom] = useState('');
   const [batchDosage, setBatchDosage] = useState('');
   const [batchDci, setBatchDci] = useState('');
   const [batchSection, setBatchSection] = useState<ShelfSection>('milieu');
+  const [batchColonne, setBatchColonne] = useState<1 | 2 | 3 | 4>(1);
+  const [batchEtagere, setBatchEtagere] = useState<number>(1);
   const [batchAddedCount, setBatchAddedCount] = useState(0);
   const [batchLastAdded, setBatchLastAdded] = useState<string | null>(null);
 
   // Move-here picker state
   const [moveSearchQuery, setMoveSearchQuery] = useState('');
   const [moveSection, setMoveSection] = useState<ShelfSection>('milieu');
+  const [moveColonne, setMoveColonne] = useState<1 | 2 | 3 | 4>(1);
+  const [moveEtagere, setMoveEtagere] = useState<number>(1);
   const [lastMovedLabel, setLastMovedLabel] = useState<string | null>(null);
 
   // Inline sorting rule editor inside Bottom Sheet
@@ -760,7 +779,8 @@ export function Pharmacy3DMap({
       const key = makeCompartmentKey(
         resolved.unitId,
         resolved.compartmentType,
-        resolved.compartmentIndex
+        resolved.compartmentIndex,
+        resolved.colonne
       );
       if (!byComp[key]) byComp[key] = [];
       byComp[key].push(med);
@@ -810,25 +830,30 @@ export function Pharmacy3DMap({
       const route = buildGuidanceRouteInfo(
         unit,
         resolvedHighlight.compartmentType,
-        resolvedHighlight.compartmentIndex
+        resolvedHighlight.compartmentIndex,
+        undefined,
+        undefined,
+        resolvedHighlight.colonne
       );
       const section =
-        resolvedHighlight.compartmentType === 'shelf'
+        resolvedHighlight.compartmentType === 'shelf' && resolvedHighlight.colonne === undefined
           ? resolvedHighlight.sectionEtagere
           : undefined;
       const compLabel = formatCompartmentName(
         unit,
         resolvedHighlight.compartmentType,
-        resolvedHighlight.compartmentIndex
+        resolvedHighlight.compartmentIndex,
+        resolvedHighlight.colonne
       );
       return {
         kind: 'medication' as const,
-        key: `med:${activeHighlightedMedication.id}:${resolvedHighlight.unitId}:${resolvedHighlight.compartmentType}:${resolvedHighlight.compartmentIndex}:${section ?? 'milieu'}`,
+        key: `med:${activeHighlightedMedication.id}:${resolvedHighlight.unitId}:${resolvedHighlight.compartmentType}:${resolvedHighlight.compartmentIndex}:${resolvedHighlight.colonne ?? 'std'}:${section ?? 'milieu'}`,
         medication: activeHighlightedMedication,
         unit,
         unitId: resolvedHighlight.unitId,
         compartmentType: resolvedHighlight.compartmentType,
         compartmentIndex: resolvedHighlight.compartmentIndex,
+        colonne: resolvedHighlight.colonne,
         sectionEtagere: section,
         displayName:
           activeHighlightedMedication.dosage &&
@@ -850,16 +875,20 @@ export function Pharmacy3DMap({
       const route = buildGuidanceRouteInfo(
         unit,
         fallbackTarget.compartmentType,
-        fallbackTarget.compartmentIndex
+        fallbackTarget.compartmentIndex,
+        undefined,
+        undefined,
+        fallbackTarget.colonne
       );
       return {
         kind: 'fallback' as const,
-        key: `fallback:${fallbackTarget.query}:${fallbackTarget.unitId}:${fallbackTarget.compartmentType}:${fallbackTarget.compartmentIndex}`,
+        key: `fallback:${fallbackTarget.query}:${fallbackTarget.unitId}:${fallbackTarget.compartmentType}:${fallbackTarget.compartmentIndex}:${fallbackTarget.colonne ?? 'std'}`,
         fallback: fallbackTarget,
         unit,
         unitId: fallbackTarget.unitId,
         compartmentType: fallbackTarget.compartmentType,
         compartmentIndex: fallbackTarget.compartmentIndex,
+        colonne: fallbackTarget.colonne,
         sectionEtagere: undefined as ShelfSection | undefined,
         displayName: fallbackTarget.query,
         spriteSubtitle: fallbackTarget.reason,
@@ -1149,13 +1178,14 @@ export function Pharmacy3DMap({
       compartmentIndex: number,
       distanceScale = 1.0,
       durationMs = CAMERA_GLIDE_MS,
-      section?: ShelfSection
+      section?: ShelfSection,
+      colonne?: number
     ) => {
       const unit = layoutRef.current.units.find((u) => u.id === unitId);
       if (!unit) return;
 
       const engine = engineRef.current;
-      const key = makeCompartmentKey(unitId, compartmentType, compartmentIndex);
+      const key = makeCompartmentKey(unitId, compartmentType, compartmentIndex, colonne);
       const builtComp = engine?.built?.compartmentsByKey.get(key);
       const builtUnit = engine?.built?.unitsById.get(unitId);
 
@@ -1205,6 +1235,7 @@ export function Pharmacy3DMap({
       unitId: activeGuidance.unitId,
       compartmentType: activeGuidance.compartmentType,
       compartmentIndex: activeGuidance.compartmentIndex,
+      colonne: activeGuidance.colonne,
     });
     setActivePreset(getCameraPresetForUnit(activeGuidance.unit));
     if (navigationModeRef.current !== 'walk') {
@@ -1216,7 +1247,8 @@ export function Pharmacy3DMap({
       compKey: makeCompartmentKey(
         activeGuidance.unitId,
         activeGuidance.compartmentType,
-        activeGuidance.compartmentIndex
+        activeGuidance.compartmentIndex,
+        activeGuidance.colonne
       ),
       level: 'shelf',
     };
@@ -1227,7 +1259,8 @@ export function Pharmacy3DMap({
       activeGuidance.compartmentIndex,
       0.95,
       CAMERA_GLIDE_MS,
-      activeGuidance.sectionEtagere
+      activeGuidance.sectionEtagere,
+      activeGuidance.colonne
     );
   }, [activeGuidance, focusCompartment]);
 
@@ -1674,6 +1707,7 @@ export function Pharmacy3DMap({
             unitId: activeGuidance.unitId,
             compartmentType: activeGuidance.compartmentType,
             compartmentIndex: activeGuidance.compartmentIndex,
+            colonne: activeGuidance.colonne,
           }
         : null);
 
@@ -1682,7 +1716,8 @@ export function Pharmacy3DMap({
       const compKey = makeCompartmentKey(
         targetComp.unitId,
         targetComp.compartmentType,
-        targetComp.compartmentIndex
+        targetComp.compartmentIndex,
+        targetComp.colonne
       );
 
       if (navigationModeRef.current === 'walk') {
@@ -1694,7 +1729,9 @@ export function Pharmacy3DMap({
           targetComp.compartmentType,
           targetComp.compartmentIndex,
           1.0,
-          CAMERA_GLIDE_MS
+          CAMERA_GLIDE_MS,
+          undefined,
+          targetComp.colonne
         );
         return;
       }
@@ -1726,7 +1763,8 @@ export function Pharmacy3DMap({
           activeGuidance?.unitId === targetComp.unitId &&
             activeGuidance.compartmentIndex === targetComp.compartmentIndex
             ? activeGuidance.sectionEtagere
-            : undefined
+            : undefined,
+          targetComp.colonne
         );
       }
       return;
@@ -2715,17 +2753,18 @@ export function Pharmacy3DMap({
         }) ??
         hits[0];
 
-      const { unitId, compartmentType, compartmentIndex } = chosenHit.object.userData as {
+      const { unitId, compartmentType, compartmentIndex, colonne } = chosenHit.object.userData as {
         unitId?: string;
         compartmentType?: CompartmentType;
         compartmentIndex?: number;
+        colonne?: number;
       };
 
       if (!unitId || !compartmentType || !compartmentIndex) return;
 
       triggerHapticFeedback();
 
-      const compKey = makeCompartmentKey(unitId, compartmentType, compartmentIndex);
+      const compKey = makeCompartmentKey(unitId, compartmentType, compartmentIndex, colonne);
       const now = performance.now();
       const isDoubleTap =
         now - lastTapTime <= 380 &&
@@ -2742,7 +2781,7 @@ export function Pharmacy3DMap({
       }
 
       const unit = layoutRef.current.units.find((u) => u.id === unitId);
-      setSelectedCompartment({ unitId, compartmentType, compartmentIndex });
+      setSelectedCompartment({ unitId, compartmentType, compartmentIndex, colonne });
       setIsEditingRule(false);
 
       if (engine.navigationMode === 'walk') {
@@ -3017,14 +3056,16 @@ export function Pharmacy3DMap({
       ? makeCompartmentKey(
           selectedCompartment.unitId,
           selectedCompartment.compartmentType,
-          selectedCompartment.compartmentIndex
+          selectedCompartment.compartmentIndex,
+          selectedCompartment.colonne
         )
       : null;
     engine.pulsingKey = activeGuidance
       ? makeCompartmentKey(
           activeGuidance.unitId,
           activeGuidance.compartmentType,
-          activeGuidance.compartmentIndex
+          activeGuidance.compartmentIndex,
+          activeGuidance.colonne
         )
       : null;
     engine.pulseActive = Boolean(engine.pulsingKey || engine.guidanceVisual);
@@ -3053,7 +3094,8 @@ export function Pharmacy3DMap({
     const compKey = makeCompartmentKey(
       activeGuidance.unitId,
       activeGuidance.compartmentType,
-      activeGuidance.compartmentIndex
+      activeGuidance.compartmentIndex,
+      activeGuidance.colonne
     );
     const builtComp = engine.built.compartmentsByKey.get(compKey);
     const builtUnit = engine.built.unitsById.get(activeGuidance.unitId);
@@ -3074,8 +3116,9 @@ export function Pharmacy3DMap({
 
     if (builtComp && builtUnit) {
       builtUnit.group.updateMatrixWorld(true);
+      const isGridCell = builtComp.colonne !== undefined;
       const sectionOffsetX =
-        builtComp.compartmentType === 'shelf'
+        !isGridCell && builtComp.compartmentType === 'shelf'
           ? builtComp.slotWidth * getShelfSectionOffsetRatio(activeGuidance.sectionEtagere)
           : 0;
       _scratchSectionLocal.set(
@@ -3092,7 +3135,9 @@ export function Pharmacy3DMap({
         sectionHighlight = {
           center: { ...targetWorldPos },
           size: {
-            x: Math.max(0.28, builtComp.slotWidth / 3 - 0.02),
+            x: isGridCell
+              ? Math.max(0.28, builtComp.slotWidth - 0.02)
+              : Math.max(0.28, builtComp.slotWidth / 3 - 0.02),
             y: Math.max(0.14, builtComp.slotHeight),
             z: Math.max(0.2, builtComp.slotDepth + 0.04),
           },
@@ -3107,7 +3152,9 @@ export function Pharmacy3DMap({
       activeGuidance.unit,
       activeGuidance.compartmentType,
       activeGuidance.compartmentIndex,
-      targetWorldPos
+      targetWorldPos,
+      undefined,
+      activeGuidance.colonne
     );
 
     const visual = buildGuidancePathVisuals({
@@ -3142,13 +3189,29 @@ export function Pharmacy3DMap({
     ? makeCompartmentKey(
         selectedCompartment.unitId,
         selectedCompartment.compartmentType,
-        selectedCompartment.compartmentIndex
+        selectedCompartment.compartmentIndex,
+        selectedCompartment.colonne
       )
     : null;
+
+  const isGridUnitSelected = Boolean(
+    selectedUnit &&
+      isGridCabinetUnit(selectedUnit) &&
+      selectedCompartment?.compartmentType === 'shelf'
+  );
+
+  const selectedColonne = isGridUnitSelected
+    ? sanitizeColonne(selectedCompartment?.colonne) ?? 1
+    : undefined;
 
   const compartmentMeds = useMemo(
     () => (selectedCompKey ? medsByCompartment[selectedCompKey] ?? [] : []),
     [selectedCompKey, medsByCompartment]
+  );
+
+  const totalUnitMeds = useMemo(
+    () => (selectedUnit ? medsByUnit[selectedUnit.id] ?? [] : []),
+    [selectedUnit, medsByUnit]
   );
 
   const otherUnitMeds = useMemo(() => {
@@ -3160,18 +3223,25 @@ export function Pharmacy3DMap({
 
   const isShelfSelected = selectedCompartment?.compartmentType === 'shelf';
 
-  // Reset transient filters when switching compartments; close modes when sheet closes
+  // Reset transient filters when switching compartments; sync prefilled grid selectors
   useEffect(() => {
     setSheetSearchQuery('');
     setSheetSectionFilter('all');
+    setShowWholeUnitMeds(false);
     setBatchAddedCount(0);
     setBatchLastAdded(null);
     setLastMovedLabel(null);
+    if (selectedCompartment) {
+      setBatchColonne(sanitizeColonne(selectedCompartment.colonne) ?? 1);
+      setBatchEtagere(selectedCompartment.compartmentIndex);
+      setMoveColonne(sanitizeColonne(selectedCompartment.colonne) ?? 1);
+      setMoveEtagere(selectedCompartment.compartmentIndex);
+    }
     if (!selectedCompKey) {
       setSheetMode('list');
       setSheetExpanded(false);
     }
-  }, [selectedCompKey]);
+  }, [selectedCompKey, selectedCompartment]);
 
   // Keep Three.js canvas dimensions synced when Bottom Sheet opens, closes, or expands
   useEffect(() => {
@@ -3190,6 +3260,9 @@ export function Pharmacy3DMap({
     return counts;
   }, [compartmentMeds]);
 
+  const displayedListBaseMeds =
+    isGridUnitSelected && showWholeUnitMeds ? totalUnitMeds : compartmentMeds;
+
   const filteredCompartmentMeds = useMemo(() => {
     const q = sheetSearchQuery
       .trim()
@@ -3197,8 +3270,8 @@ export function Pharmacy3DMap({
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
 
-    const filtered = compartmentMeds.filter((med) => {
-      if (isShelfSelected && sheetSectionFilter !== 'all') {
+    const filtered = displayedListBaseMeds.filter((med) => {
+      if (isShelfSelected && !isGridUnitSelected && sheetSectionFilter !== 'all') {
         const medSec = sanitizeShelfSection(med.sectionEtagere) ?? 'milieu';
         if (medSec !== sheetSectionFilter) return false;
       }
@@ -3216,7 +3289,14 @@ export function Pharmacy3DMap({
       });
       return sheetSortOrder === 'asc' ? cmp : -cmp;
     });
-  }, [compartmentMeds, isShelfSelected, sheetSectionFilter, sheetSearchQuery, sheetSortOrder]);
+  }, [
+    displayedListBaseMeds,
+    isShelfSelected,
+    isGridUnitSelected,
+    sheetSectionFilter,
+    sheetSearchQuery,
+    sheetSortOrder,
+  ]);
 
   const movableMeds = useMemo(() => {
     if (sheetMode !== 'move-here' || !selectedCompKey) return [];
@@ -3256,6 +3336,10 @@ export function Pharmacy3DMap({
     setSheetMode((prev) => {
       const next = prev === 'batch-add' ? 'list' : 'batch-add';
       if (next === 'batch-add') {
+        if (selectedCompartment) {
+          setBatchColonne(sanitizeColonne(selectedCompartment.colonne) ?? 1);
+          setBatchEtagere(selectedCompartment.compartmentIndex);
+        }
         window.requestAnimationFrame(() => batchNameInputRef.current?.focus());
       }
       return next;
@@ -3264,7 +3348,14 @@ export function Pharmacy3DMap({
   };
 
   const handleOpenMoveHere = () => {
-    setSheetMode((prev) => (prev === 'move-here' ? 'list' : 'move-here'));
+    setSheetMode((prev) => {
+      const next = prev === 'move-here' ? 'list' : 'move-here';
+      if (next === 'move-here' && selectedCompartment) {
+        setMoveColonne(sanitizeColonne(selectedCompartment.colonne) ?? 1);
+        setMoveEtagere(selectedCompartment.compartmentIndex);
+      }
+      return next;
+    });
     setMoveSearchQuery('');
     setLastMovedLabel(null);
   };
@@ -3276,12 +3367,18 @@ export function Pharmacy3DMap({
       return;
     }
 
-    const section: ShelfSection | undefined = isShelfSelected ? batchSection : undefined;
+    const targetIndex = isGridUnitSelected
+      ? batchEtagere
+      : selectedCompartment.compartmentIndex;
+    const targetColonne = isGridUnitSelected ? batchColonne : undefined;
+    const section: ShelfSection | undefined =
+      isShelfSelected && !isGridUnitSelected ? batchSection : undefined;
     const emplacementExact = formatFull3DLocation(
       selectedUnit,
       selectedCompartment.compartmentType,
-      selectedCompartment.compartmentIndex,
-      section
+      targetIndex,
+      section,
+      targetColonne
     );
 
     onQuickBatchAddMedication({
@@ -3292,13 +3389,18 @@ export function Pharmacy3DMap({
       emplacementExact,
       furniture3dId: selectedUnit.id,
       compartmentType: selectedCompartment.compartmentType,
-      compartmentIndex: selectedCompartment.compartmentIndex,
+      compartmentIndex: targetIndex,
+      colonne: targetColonne,
       sectionEtagere: section,
     });
 
     triggerHapticFeedback();
     setBatchAddedCount((prev) => prev + 1);
-    setBatchLastAdded(trimmedName);
+    setBatchLastAdded(
+      targetColonne !== undefined
+        ? `${trimmedName} (${formatCompactGridCellLabel(targetColonne, targetIndex)})`
+        : trimmedName
+    );
     setBatchNom('');
     window.requestAnimationFrame(() => {
       batchNameInputRef.current?.focus();
@@ -3307,23 +3409,34 @@ export function Pharmacy3DMap({
 
   const handleMoveMedicationHere = (med: Medication) => {
     if (!selectedUnit || !selectedCompartment || !onMoveMedicationToCompartment) return;
-    const section: ShelfSection | undefined = isShelfSelected ? moveSection : undefined;
+    const targetIndex = isGridUnitSelected
+      ? moveEtagere
+      : selectedCompartment.compartmentIndex;
+    const targetColonne = isGridUnitSelected ? moveColonne : undefined;
+    const section: ShelfSection | undefined =
+      isShelfSelected && !isGridUnitSelected ? moveSection : undefined;
     const emplacementExact = formatFull3DLocation(
       selectedUnit,
       selectedCompartment.compartmentType,
-      selectedCompartment.compartmentIndex,
-      section
+      targetIndex,
+      section,
+      targetColonne
     );
     onMoveMedicationToCompartment(med.id, {
       zoneId: selectedUnit.zoneId,
       emplacementExact,
       furniture3dId: selectedUnit.id,
       compartmentType: selectedCompartment.compartmentType,
-      compartmentIndex: selectedCompartment.compartmentIndex,
+      compartmentIndex: targetIndex,
+      colonne: targetColonne,
       sectionEtagere: section,
     });
     triggerHapticFeedback();
-    setLastMovedLabel(med.nomCommercial);
+    setLastMovedLabel(
+      targetColonne !== undefined
+        ? `${med.nomCommercial} → ${formatCompactGridCellLabel(targetColonne, targetIndex)}`
+        : med.nomCommercial
+    );
   };
 
   const handleStartEditRule = () => {
@@ -3353,16 +3466,27 @@ export function Pharmacy3DMap({
 
   const handleSelectCompartmentInUnit = (
     type: CompartmentType,
-    index: number
+    index: number,
+    colonne?: number
   ) => {
     if (!selectedUnit) return;
     triggerHapticFeedback();
+    const resolvedCol = isGridCabinetUnit(selectedUnit) && type === 'shelf'
+      ? sanitizeColonne(colonne) ?? selectedColonne ?? 1
+      : undefined;
     setSelectedCompartment({
       unitId: selectedUnit.id,
       compartmentType: type,
       compartmentIndex: index,
+      colonne: resolvedCol,
     });
     setIsEditingRule(false);
+    if (resolvedCol !== undefined) {
+      setBatchColonne(resolvedCol);
+      setBatchEtagere(index);
+      setMoveColonne(resolvedCol);
+      setMoveEtagere(index);
+    }
   };
 
   const showQuickDropdown =
@@ -3490,7 +3614,8 @@ export function Pharmacy3DMap({
                           ? formatCompact3DLocationBadge(
                               unit,
                               loc.compartmentType,
-                              loc.compartmentIndex
+                              loc.compartmentIndex,
+                              loc.colonne
                             )
                           : medication.emplacementExact;
 
@@ -4030,7 +4155,8 @@ export function Pharmacy3DMap({
                       {formatCompartmentName(
                         selectedUnit,
                         selectedCompartment.compartmentType,
-                        selectedCompartment.compartmentIndex
+                        selectedCompartment.compartmentIndex,
+                        selectedCompartment.colonne
                       )}
                     </span>
                   </p>
@@ -4042,8 +4168,8 @@ export function Pharmacy3DMap({
                       data-testid="map3d-compartment-count"
                       className="font-mono text-xs font-bold text-white/95 tabular-nums"
                     >
-                      · {compartmentMeds.length}{' '}
-                      {compartmentMeds.length > 1 ? 'médicaments' : 'médicament'}
+                      · {displayedListBaseMeds.length}{' '}
+                      {displayedListBaseMeds.length > 1 ? 'médicaments' : 'médicament'}
                     </span>
                   </div>
                 </div>
@@ -4075,99 +4201,219 @@ export function Pharmacy3DMap({
             </div>
 
             <div className="space-y-3 p-3.5 sm:p-4">
-              {/* Quick Compartment Switcher inside the selected furniture (great for mobile thumbs) */}
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {selectedUnit.type === 'counter' &&
-                  Array.from({ length: selectedUnit.drawersCount }, (_, i) => i + 1).map(
-                    (idx) => {
-                      const active =
-                        selectedCompartment.compartmentType === 'unit' &&
-                        selectedCompartment.compartmentIndex === idx;
+              {/* Quick Compartment Switcher: 9x4 Tactile Grid or Standard Strip */}
+              {isGridUnitSelected && selectedColonne !== undefined ? (
+                <div
+                  data-testid="map3d-grid-cell-switcher"
+                  className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                      Grille 9×4 · Colonne (Droite 1 → Gauche 4) &amp; Étagère (Haut 1 → Bas 9)
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Portée d'affichage du meuble"
+                      className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={!showWholeUnitMeds}
+                        onClick={() => setShowWholeUnitMeds(false)}
+                        className={`min-h-[30px] rounded-md px-2 font-mono text-[11px] font-bold tabular-nums transition-colors ${
+                          !showWholeUnitMeds
+                            ? 'bg-[#047857] text-white dark:bg-emerald-500 dark:text-slate-950'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Case {formatCompactGridCellLabel(selectedColonne, selectedCompartment.compartmentIndex)} ({compartmentMeds.length})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="map3d-view-whole-unit-btn"
+                        aria-pressed={showWholeUnitMeds}
+                        onClick={() => setShowWholeUnitMeds((prev) => !prev)}
+                        className={`min-h-[30px] rounded-md px-2 text-[11px] font-bold tabular-nums transition-colors ${
+                          showWholeUnitMeds
+                            ? 'bg-slate-950 text-white dark:bg-emerald-500 dark:text-slate-950'
+                            : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Voir tout le meuble ({totalUnitMeds.length})
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Columns: rendered left-to-right [4, 3, 2, 1] so right-to-left mirrors facing the cabinet */}
+                  <div
+                    role="group"
+                    aria-label="Colonne 1 à 4 de droite à gauche"
+                    className="grid grid-cols-4 gap-1.5"
+                  >
+                    {([4, 3, 2, 1] as const).map((col) => {
+                      const active = selectedColonne === col;
                       const count =
                         medCountsByCompartment[
-                          makeCompartmentKey(selectedUnit.id, 'unit', idx)
+                          makeCompartmentKey(
+                            selectedUnit.id,
+                            'shelf',
+                            selectedCompartment.compartmentIndex,
+                            col
+                          )
                         ] ?? 0;
                       return (
                         <button
-                          key={`u-${idx}`}
+                          key={`grid-col-${col}`}
                           type="button"
-                          onClick={() => handleSelectCompartmentInUnit('unit', idx)}
+                          aria-pressed={active}
+                          onClick={() =>
+                            handleSelectCompartmentInUnit(
+                              'shelf',
+                              selectedCompartment.compartmentIndex,
+                              col
+                            )
+                          }
+                          className={`min-h-[38px] rounded-lg border px-2 font-mono text-xs font-extrabold tabular-nums transition-colors ${
+                            active
+                              ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
+                          }`}
+                        >
+                          Col.{col}
+                          {col === 4 ? ' (G)' : col === 1 ? ' (D)' : ''}
+                          {count > 0 ? ` (${count})` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Shelves 1..9 top-to-bottom */}
+                  <div
+                    role="group"
+                    aria-label="Étagère 1 à 9 de haut en bas"
+                    className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  >
+                    {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((idx) => {
+                      const active = selectedCompartment.compartmentIndex === idx;
+                      const count =
+                        medCountsByCompartment[
+                          makeCompartmentKey(selectedUnit.id, 'shelf', idx, selectedColonne)
+                        ] ?? 0;
+                      return (
+                        <button
+                          key={`grid-shelf-${idx}`}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            handleSelectCompartmentInUnit('shelf', idx, selectedColonne)
+                          }
                           className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
                             active
                               ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300'
                           }`}
                         >
-                          Tir.{idx}
+                          Ét.{idx}
                           {count > 0 ? ` (${count})` : ''}
                         </button>
                       );
-                    }
-                  )}
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                  {selectedUnit.type === 'counter' &&
+                    Array.from({ length: selectedUnit.drawersCount }, (_, i) => i + 1).map(
+                      (idx) => {
+                        const active =
+                          selectedCompartment.compartmentType === 'unit' &&
+                          selectedCompartment.compartmentIndex === idx;
+                        const count =
+                          medCountsByCompartment[
+                            makeCompartmentKey(selectedUnit.id, 'unit', idx)
+                          ] ?? 0;
+                        return (
+                          <button
+                            key={`u-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectCompartmentInUnit('unit', idx)}
+                            className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                              active
+                                ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                            }`}
+                          >
+                            Tir.{idx}
+                            {count > 0 ? ` (${count})` : ''}
+                          </button>
+                        );
+                      }
+                    )}
 
-                {selectedUnit.shelvesCount > 0 &&
-                  Array.from({ length: selectedUnit.shelvesCount }, (_, i) => i + 1).map(
-                    (idx) => {
-                      const active =
-                        selectedCompartment.compartmentType === 'shelf' &&
-                        selectedCompartment.compartmentIndex === idx;
-                      const count =
-                        medCountsByCompartment[
-                          makeCompartmentKey(selectedUnit.id, 'shelf', idx)
-                        ] ?? 0;
-                      const shortShelfLabel =
-                        selectedUnit.type === 'fridge'
-                          ? `Cl.${idx}`
-                          : isGlassDisplayUnit(selectedUnit.type) && idx === 1
-                          ? 'Niv.1 Bas'
-                          : `Ét.${idx}`;
-                      return (
-                        <button
-                          key={`s-${idx}`}
-                          type="button"
-                          onClick={() => handleSelectCompartmentInUnit('shelf', idx)}
-                          className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
-                            active
-                              ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                          }`}
-                        >
-                          {shortShelfLabel}
-                          {count > 0 ? ` (${count})` : ''}
-                        </button>
-                      );
-                    }
-                  )}
+                  {selectedUnit.shelvesCount > 0 &&
+                    Array.from({ length: selectedUnit.shelvesCount }, (_, i) => i + 1).map(
+                      (idx) => {
+                        const active =
+                          selectedCompartment.compartmentType === 'shelf' &&
+                          selectedCompartment.compartmentIndex === idx;
+                        const count =
+                          medCountsByCompartment[
+                            makeCompartmentKey(selectedUnit.id, 'shelf', idx)
+                          ] ?? 0;
+                        const shortShelfLabel =
+                          selectedUnit.type === 'fridge'
+                            ? `Cl.${idx}`
+                            : isGlassDisplayUnit(selectedUnit.type) && idx === 1
+                            ? 'Niv.1 Bas'
+                            : `Ét.${idx}`;
+                        return (
+                          <button
+                            key={`s-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectCompartmentInUnit('shelf', idx)}
+                            className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                              active
+                                ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                            }`}
+                          >
+                            {shortShelfLabel}
+                            {count > 0 ? ` (${count})` : ''}
+                          </button>
+                        );
+                      }
+                    )}
 
-                {selectedUnit.type !== 'counter' &&
-                  selectedUnit.drawersCount > 0 &&
-                  Array.from({ length: selectedUnit.drawersCount }, (_, i) => i + 1).map(
-                    (idx) => {
-                      const active =
-                        selectedCompartment.compartmentType === 'drawer' &&
-                        selectedCompartment.compartmentIndex === idx;
-                      const count =
-                        medCountsByCompartment[
-                          makeCompartmentKey(selectedUnit.id, 'drawer', idx)
-                        ] ?? 0;
-                      return (
-                        <button
-                          key={`d-${idx}`}
-                          type="button"
-                          onClick={() => handleSelectCompartmentInUnit('drawer', idx)}
-                          className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
-                            active
-                              ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                          }`}
-                        >
-                          Tir.{idx}
-                          {count > 0 ? ` (${count})` : ''}
-                        </button>
-                      );
-                    }
-                  )}
-              </div>
+                  {selectedUnit.type !== 'counter' &&
+                    selectedUnit.drawersCount > 0 &&
+                    Array.from({ length: selectedUnit.drawersCount }, (_, i) => i + 1).map(
+                      (idx) => {
+                        const active =
+                          selectedCompartment.compartmentType === 'drawer' &&
+                          selectedCompartment.compartmentIndex === idx;
+                        const count =
+                          medCountsByCompartment[
+                            makeCompartmentKey(selectedUnit.id, 'drawer', idx)
+                          ] ?? 0;
+                        return (
+                          <button
+                            key={`d-${idx}`}
+                            type="button"
+                            onClick={() => handleSelectCompartmentInUnit('drawer', idx)}
+                            className={`min-h-[36px] shrink-0 rounded-lg border px-2.5 font-mono text-xs font-bold tabular-nums transition-colors ${
+                              active
+                                ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                            }`}
+                          >
+                            Tir.{idx}
+                            {count > 0 ? ` (${count})` : ''}
+                          </button>
+                        );
+                      }
+                    )}
+                </div>
+              )}
 
               {/* Primary 3D-to-Database Action Bar: Ajout rapide en série · Déplacer ici · Fiche complète */}
               <div className="flex flex-wrap items-center gap-2">
@@ -4208,16 +4454,19 @@ export function Pharmacy3DMap({
                 <button
                   type="button"
                   onClick={() => {
-                    const sec: ShelfSection | undefined = isShelfSelected
-                      ? sheetSectionFilter !== 'all'
-                        ? sheetSectionFilter
-                        : 'milieu'
-                      : undefined;
+                    const sec: ShelfSection | undefined =
+                      isShelfSelected && !isGridUnitSelected
+                        ? sheetSectionFilter !== 'all'
+                          ? sheetSectionFilter
+                          : 'milieu'
+                        : undefined;
+                    const col = isGridUnitSelected ? selectedColonne : undefined;
                     const loc = formatFull3DLocation(
                       selectedUnit,
                       selectedCompartment.compartmentType,
                       selectedCompartment.compartmentIndex,
-                      sec
+                      sec,
+                      col
                     );
                     onPlaceMedicationHere({
                       zoneId: selectedUnit.zoneId,
@@ -4225,6 +4474,7 @@ export function Pharmacy3DMap({
                       furniture3dId: selectedUnit.id,
                       compartmentType: selectedCompartment.compartmentType,
                       compartmentIndex: selectedCompartment.compartmentIndex,
+                      colonne: col,
                       sectionEtagere: sec,
                     });
                   }}
@@ -4247,11 +4497,13 @@ export function Pharmacy3DMap({
                       <Lock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">
                         Verrouillé : {selectedUnit.shortLabel} ·{' '}
-                        {formatCompartmentName(
-                          selectedUnit,
-                          selectedCompartment.compartmentType,
-                          selectedCompartment.compartmentIndex
-                        )}
+                        {isGridUnitSelected
+                          ? formatGridCellLabel(batchColonne, batchEtagere)
+                          : formatCompartmentName(
+                              selectedUnit,
+                              selectedCompartment.compartmentType,
+                              selectedCompartment.compartmentIndex
+                            )}
                       </span>
                     </div>
                     {batchAddedCount > 0 && (
@@ -4320,7 +4572,70 @@ export function Pharmacy3DMap({
                     </div>
                   </div>
 
-                  {isShelfSelected && (
+                  {isShelfSelected && isGridUnitSelected ? (
+                    <div className="space-y-2">
+                      <div>
+                        <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Colonne (Droite 1 → Gauche 4)
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Colonne 1 à 4 (Droite vers Gauche)"
+                          className="grid grid-cols-4 gap-1.5"
+                        >
+                          {([4, 3, 2, 1] as const).map((col) => {
+                            const active = batchColonne === col;
+                            return (
+                              <button
+                                key={`batch-col-${col}`}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setBatchColonne(col)}
+                                className={`min-h-[40px] rounded-xl border font-mono text-xs font-extrabold tabular-nums transition-colors ${
+                                  active
+                                    ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                                }`}
+                              >
+                                {col}
+                                {col === 4 ? ' G' : col === 1 ? ' D' : ''}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                          Étagère (Haut 1 → Bas 9)
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Étagère 1 à 9 (Haut vers Bas)"
+                          className="grid grid-cols-9 gap-1"
+                        >
+                          {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((et) => {
+                            const active = batchEtagere === et;
+                            return (
+                              <button
+                                key={`batch-et-${et}`}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() => setBatchEtagere(et)}
+                                className={`min-h-[38px] rounded-lg border font-mono text-xs font-extrabold tabular-nums transition-colors ${
+                                  active
+                                    ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                                }`}
+                              >
+                                {et}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  ) : isShelfSelected ? (
                     <div>
                       <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
                         Position sur l’étagère
@@ -4350,7 +4665,7 @@ export function Pharmacy3DMap({
                         })}
                       </div>
                     </div>
-                  )}
+                  ) : null}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                     <button
@@ -4400,7 +4715,58 @@ export function Pharmacy3DMap({
                     </button>
                   </div>
 
-                  {isShelfSelected && (
+                  {isShelfSelected && isGridUnitSelected ? (
+                    <div className="space-y-2">
+                      <div
+                        role="group"
+                        aria-label="Colonne cible 1 à 4 (Droite vers Gauche)"
+                        className="grid grid-cols-4 gap-1.5"
+                      >
+                        {([4, 3, 2, 1] as const).map((col) => {
+                          const active = moveColonne === col;
+                          return (
+                            <button
+                              key={`move-col-${col}`}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setMoveColonne(col)}
+                              className={`min-h-[38px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                                active
+                                  ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                  : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                              }`}
+                            >
+                              Col. {col}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Étagère cible 1 à 9 (Haut vers Bas)"
+                        className="grid grid-cols-9 gap-1"
+                      >
+                        {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((et) => {
+                          const active = moveEtagere === et;
+                          return (
+                            <button
+                              key={`move-et-${et}`}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setMoveEtagere(et)}
+                              className={`min-h-[36px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                                active
+                                  ? 'border-[#047857] bg-[#047857] text-white dark:border-emerald-400 dark:bg-emerald-500 dark:text-slate-950'
+                                  : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                              }`}
+                            >
+                              {et}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : isShelfSelected ? (
                     <div
                       role="group"
                       aria-label="Section cible sur l'étagère"
@@ -4425,7 +4791,7 @@ export function Pharmacy3DMap({
                         );
                       })}
                     </div>
-                  )}
+                  ) : null}
 
                   <div className="relative">
                     <Search
@@ -4494,7 +4860,7 @@ export function Pharmacy3DMap({
               {sheetMode === 'list' && (
                 <div>
                   {/* Instant Filter Bar + A–Z Sort + Gauche/Milieu/Droite Filter whenever > 5 meds */}
-                  {compartmentMeds.length > 5 && (
+                  {displayedListBaseMeds.length > 5 && (
                     <div
                       data-testid="map3d-sheet-filter-bar"
                       className="mb-2.5 space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-900/70"
@@ -4509,7 +4875,7 @@ export function Pharmacy3DMap({
                             type="search"
                             value={sheetSearchQuery}
                             onChange={(e) => setSheetSearchQuery(e.target.value)}
-                            placeholder={`Filtrer parmi ${compartmentMeds.length} produits...`}
+                            placeholder={`Filtrer parmi ${displayedListBaseMeds.length} produits...`}
                             aria-label="Filtrer les médicaments de cette étagère"
                             className="h-9 w-full rounded-lg border border-slate-200 bg-white pr-2.5 pl-8 text-xs font-semibold text-slate-950 placeholder:font-normal placeholder:text-slate-400 focus:border-[#047857] focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                           />
@@ -4535,7 +4901,7 @@ export function Pharmacy3DMap({
                         </button>
                       </div>
 
-                      {isShelfSelected && (
+                      {isShelfSelected && !isGridUnitSelected && (
                         <div
                           role="group"
                           aria-label="Filtrer par tiers d'étagère"
@@ -4571,7 +4937,7 @@ export function Pharmacy3DMap({
                     </div>
                   )}
 
-                  {compartmentMeds.length === 0 ? (
+                  {displayedListBaseMeds.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
                       Aucun médicament enregistré sur cet emplacement précis.
                     </p>
@@ -4587,7 +4953,17 @@ export function Pharmacy3DMap({
                     >
                       {filteredCompartmentMeds.map((med) => {
                         const isTarget = activeHighlightedMedication?.id === med.id;
-                        const sectionLabel = isShelfSelected
+                        const resolvedMedCell = isGridUnitSelected
+                          ? resolveMedication3DLocation(med, layout)
+                          : null;
+                        const sectionLabel = isGridUnitSelected
+                          ? resolvedMedCell && resolvedMedCell.colonne !== undefined
+                            ? formatGridCellLabel(
+                                resolvedMedCell.colonne,
+                                resolvedMedCell.compartmentIndex
+                              )
+                            : null
+                          : isShelfSelected
                           ? formatShelfSectionLabel(
                               sanitizeShelfSection(med.sectionEtagere) ?? 'milieu'
                             )
@@ -4601,7 +4977,7 @@ export function Pharmacy3DMap({
                                 : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/80'
                             }`}
                           >
-                            {/* Tap left/main area to target & illuminate exact 3D shelf section */}
+                            {/* Tap left/main area to target & illuminate exact 3D shelf section / grid cell */}
                             <button
                               type="button"
                               onClick={() => handleTargetMedicationIn3D(med)}
@@ -4625,7 +5001,7 @@ export function Pharmacy3DMap({
                                     <span className="mx-1.5 text-slate-400" aria-hidden="true">
                                       ·
                                     </span>
-                                    <span className="font-bold text-[#047857] dark:text-emerald-400">
+                                    <span className="font-mono font-bold text-[#047857] tabular-nums dark:text-emerald-400">
                                       {sectionLabel}
                                     </span>
                                   </>
@@ -4706,22 +5082,35 @@ export function Pharmacy3DMap({
                   </div>
 
                   {/* Other medications in the same cabinet for quick awareness */}
-                  {otherUnitMeds.length > 0 && (
+                  {!(isGridUnitSelected && showWholeUnitMeds) && otherUnitMeds.length > 0 && (
                     <div className="mt-3 border-t border-slate-100 pt-2.5 dark:border-slate-800">
                       <p className="mb-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                         Autres médicaments dans {selectedUnit.name} ({otherUnitMeds.length})
                       </p>
                       <div className="flex flex-wrap gap-1.5">
-                        {otherUnitMeds.slice(0, 18).map((med) => (
-                          <button
-                            key={med.id}
-                            type="button"
-                            onClick={() => handleTargetMedicationIn3D(med)}
-                            className="min-h-[34px] rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                          >
-                            {med.nomCommercial}
-                          </button>
-                        ))}
+                        {otherUnitMeds.slice(0, 18).map((med) => {
+                          const otherCell = isGridUnitSelected
+                            ? resolveMedication3DLocation(med, layout)
+                            : null;
+                          return (
+                            <button
+                              key={med.id}
+                              type="button"
+                              onClick={() => handleTargetMedicationIn3D(med)}
+                              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                            >
+                              <span>{med.nomCommercial}</span>
+                              {otherCell && otherCell.colonne !== undefined && (
+                                <span className="font-mono text-[10px] font-bold text-[#047857] tabular-nums dark:text-emerald-400">
+                                  {formatCompactGridCellLabel(
+                                    otherCell.colonne,
+                                    otherCell.compartmentIndex
+                                  )}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                         {otherUnitMeds.length > 18 && (
                           <span className="inline-flex min-h-[34px] items-center px-1.5 font-mono text-[11px] font-bold text-slate-500 tabular-nums dark:text-slate-400">
                             +{otherUnitMeds.length - 18} autres

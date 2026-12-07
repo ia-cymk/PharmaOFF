@@ -273,7 +273,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     });
 
     const migrated = loadPharmacyData(storage);
-    assert.equal(migrated.layout3d.version, 4);
+    assert.equal(migrated.layout3d.version, 5);
     assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
 
     const rightFace = migrated.layout3d.units.find(
@@ -281,19 +281,21 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     );
     assert.ok(rightFace);
     assert.equal(rightFace.name, 'Placard 2-Droite (Face Droite)');
+    assert.equal(rightFace.shelvesCount, 9);
+    assert.equal(rightFace.columnsCount, 4);
     assert.equal(rightFace.visualColor, '#047857');
 
     const siropsMeds = migrated.medications.filter((m) => m.zoneId === 'sirops');
     assert.ok(siropsMeds.length >= 5);
     for (const med of siropsMeds) {
-      assert.equal(med.furniture3dId, 'placard-2-droite-face-droite');
-      assert.ok(med.emplacementExact.includes('Placard 2-Droite (Face Droite)'));
+      assert.equal(med.furniture3dId, 'arriere-gauche-arriere');
+      assert.ok((med.colonne ?? 0) >= 1 && (med.colonne ?? 0) <= 4);
     }
 
     const siropsZone = migrated.zones.find((z) => z.id === 'sirops')!;
     assert.equal(
       siropsZone.descriptionPhysique,
-      'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit'
+      'Face arrière du Bloc Arrière-Gauche — Sirops, Gouttes, Sachets, Suppos, Hygiène'
     );
   });
 
@@ -370,9 +372,10 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
 
     const migrated = loadPharmacyData(storage);
     assert.equal(migrated.pharmacyName, 'Pharmacie Atlas');
-    assert.equal(migrated.layout3d.version, 4);
+    assert.equal(migrated.layout3d.version, 5);
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'tableaux'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'frigo'));
+    assert.ok(migrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere'));
 
     // Preserves custom user medications
     assert.ok(migrated.medications.some((m) => m.nomCommercial === 'Mon Produit Perso'));
@@ -504,6 +507,115 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       assert.equal(parsedLegacy.data.medications[0].sectionEtagere, undefined);
       assert.equal(parsedLegacy.data.medications[1].sectionEtagere, 'gauche');
       assert.equal(parsedLegacy.data.medications[2].sectionEtagere, undefined);
+    }
+  });
+
+  it('persists 9x4 colonne, auto-migrates v4->v5 without clearing cache, and imports legacy JSON without colonne safely', () => {
+    const storage = createMemoryStorage();
+    const state = cloneDefaultData();
+    const gridMed = createQuickMedication(
+      {
+        nomCommercial: 'Clamoxyl 1g',
+        dci: 'Amoxicilline',
+        zoneId: 'atb-az',
+        emplacementExact: 'Placard 1-Gauche · Col. 3 · Ét. 7',
+        furniture3dId: 'placard-1-gauche',
+        compartmentType: 'shelf',
+        compartmentIndex: 7,
+        colonne: 3,
+      },
+      new Set(state.medications.map((m) => m.id))
+    );
+    state.medications.unshift(gridMed);
+    savePharmacyData(state, storage);
+
+    const reloaded = loadPharmacyData(storage);
+    assert.equal(reloaded.medications[0].colonne, 3);
+    assert.equal(reloaded.medications[0].compartmentIndex, 7);
+
+    // Simulate a saved v4 localStorage payload missing 9x4 columns
+    const v4Payload = {
+      version: 1,
+      pharmacyName: 'Pharmacie V4',
+      zones: state.zones,
+      medications: [
+        {
+          ...gridMed,
+          id: 'custom-atb-v4',
+          nomCommercial: 'Mon ATB V4',
+          colonne: undefined,
+          sectionEtagere: 'gauche',
+          compartmentIndex: 4,
+          emplacementExact: 'Placard 1-Gauche · Étagère 4 · Gauche',
+        },
+        ...state.medications
+          .filter((m) => m.zoneId === 'sirops')
+          .map((m) => ({
+            ...m,
+            colonne: undefined,
+            furniture3dId: 'placard-2-droite-face-droite',
+            emplacementExact: 'Placard 2-Droite (Face Droite) · Étagère 2',
+          })),
+      ],
+      layout3d: {
+        version: 4,
+        parapharmacieDrawers: 5,
+        placardsShelves: 7,
+        tableauxShelves: 5,
+        frigoShelves: 4,
+        units: state.layout3d.units.filter((u) => u.id !== 'arriere-gauche-arriere'),
+      },
+    };
+    const v4Storage = createMemoryStorage({
+      [PHARMACY_STORAGE_KEY]: JSON.stringify(v4Payload),
+    });
+    const autoMigrated = loadPharmacyData(v4Storage);
+    assert.equal(autoMigrated.layout3d.version, 5);
+    assert.equal(
+      autoMigrated.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.columnsCount,
+      4
+    );
+    assert.equal(
+      autoMigrated.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.shelvesCount,
+      9
+    );
+    assert.equal(
+      autoMigrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere')?.shelvesCount,
+      9
+    );
+    const customV4 = autoMigrated.medications.find((m) => m.id === 'custom-atb-v4')!;
+    // Derived cleanly from legacy sectionEtagere: 'gauche' -> colonne 4
+    assert.equal(customV4.colonne, 4);
+
+    // JSON import without colonne on 9x4 grid cabinets succeeds with clean default
+    const importWithoutColonne = JSON.stringify({
+      pharmacyName: 'Import Rétro 9x4',
+      zones: state.zones,
+      medications: [
+        {
+          nomCommercial: 'Zithromax',
+          zoneId: 'atb-az',
+          furniture3dId: 'placard-1-gauche',
+          compartmentType: 'shelf',
+          compartmentIndex: 5,
+          emplacementExact: 'Placard 1-Gauche · Étagère 5',
+        },
+        {
+          nomCommercial: 'Voltaren Emulgel 1%',
+          zoneId: 'pommades',
+          furniture3dId: 'placard-2-droite-face-droite',
+          compartmentType: 'shelf',
+          compartmentIndex: 3,
+          sectionEtagere: 'gauche',
+          emplacementExact: 'Placard 2-Droite (Face Droite) · Étagère 3',
+        },
+      ],
+    });
+    const parsedImport = parseAndValidatePharmacyImport(importWithoutColonne);
+    assert.equal(parsedImport.ok, true);
+    if (parsedImport.ok) {
+      assert.equal(parsedImport.data.medications[0].colonne, 1);
+      assert.equal(parsedImport.data.medications[1].colonne, 4);
     }
   });
 });
