@@ -1130,12 +1130,14 @@ export function buildPharmacy3DScene(params: {
     unitGroup.add(contactShadow);
 
     const isGridCab = isGridCabinetUnit(unit);
+    const isGlassGridCab = isGridCab && unit.id === 'arriere-gauche-arriere';
     const isGlassShelfCab = !isGridCab && isGlassDisplayUnit(unit.type, unit);
+    const usesGlassShelves = isGlassShelfCab || isGlassGridCab;
 
     // Satin architectural carcass & shelves
     const bodyMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x2f3e56 : isGlassShelfCab || unit.type === 'counter' ? 0xffffff : 0xf9fbfd,
+        color: isDark ? 0x2f3e56 : usesGlassShelves || unit.type === 'counter' ? 0xffffff : 0xf9fbfd,
         roughness: 0.56,
         metalness: 0.05,
         envMapIntensity: isDark ? 0.65 : 0.85,
@@ -1146,7 +1148,7 @@ export function buildPharmacy3DScene(params: {
     // Deeper cabinet back panel than the shelves so every horizontal tier reads immediately
     const innerBackMat = trackMat(
       new THREE.MeshStandardMaterial({
-        color: isDark ? 0x131c2b : isGlassShelfCab ? 0xdbe3ee : 0xcbd5e1,
+        color: isDark ? 0x131c2b : usesGlassShelves ? 0xdbe3ee : 0xcbd5e1,
         roughness: 0.88,
         metalness: 0.02,
         envMapIntensity: 0.35,
@@ -2413,7 +2415,7 @@ export function buildPharmacy3DScene(params: {
         const shelfSlotH = totalShelvesH / shelvesCount;
 
         // Blue-tinted translucent architectural glass material catching RoomEnvironment studio sheen
-        const glassMat = isGlassShelfCab
+        const glassMat = usesGlassShelves
           ? trackMat(
               new THREE.MeshPhysicalMaterial({
                 color: isDark ? 0x7dd3fc : 0xbae6fd,
@@ -2432,7 +2434,7 @@ export function buildPharmacy3DScene(params: {
         if (glassMat) structuralMaterials.push(glassMat);
 
         // Bright glossy polished cyan-ice front glass edge for sharp shelf legibility
-        const glassEdgeMat = isGlassShelfCab
+        const glassEdgeMat = usesGlassShelves
           ? trackMat(
               new THREE.MeshPhysicalMaterial({
                 color: isDark ? 0x38bdf8 : 0x38bdf8,
@@ -2451,28 +2453,33 @@ export function buildPharmacy3DScene(params: {
         if (glassEdgeMat) structuralMaterials.push(glassEdgeMat);
 
         if (isGridCab) {
-          // 9×4 Grid Cabinets (36 clickable cells): 3 internal vertical dividers + 9 top-to-bottom shelves
+          // Grid Cabinets:
+          // - 9×4 placards (36 clickable cells): 3 internal vertical dividers + 9 top-to-bottom shelves
+          // - 7×4 Collyres rear block (`arriere-gauche-arriere`, 28 clickable cells):
+          //   open glass shelves 1..6 + white bottom plateau 7, WITHOUT opaque vertical dividers
           // Columns 1..4 ordered LEFT-TO-RIGHT when facing the cabinet (-X = Col 1 .. +X = Col 4)
-          const dividerThick = 0.026;
+          const dividerThick = isGlassGridCab ? 0 : 0.026;
           const colCount = GRID_9X4_COLUMNS;
           const colWidth = (innerW - (colCount - 1) * dividerThick) / colCount;
           const colStep = colWidth + dividerThick;
-          const dividerGeo = trackGeo(
-            new THREE.BoxGeometry(dividerThick, totalShelvesH, innerD + 0.006)
-          );
-          for (const mx of [-colStep, 0, colStep]) {
-            const divider = new THREE.Mesh(dividerGeo, bodyMat);
-            divider.position.set(mx, shelvesStartY + totalShelvesH / 2, backThickness / 2 - 0.002);
-            divider.castShadow = enableShadows;
-            divider.receiveShadow = enableShadows;
-            addArchitecturalEdges(
-              divider,
-              edgeColorHex,
-              0.56,
-              edgeMaterials,
-              geometriesToDispose
+          if (!isGlassGridCab) {
+            const dividerGeo = trackGeo(
+              new THREE.BoxGeometry(dividerThick, totalShelvesH, innerD + 0.006)
             );
-            unitGroup.add(divider);
+            for (const mx of [-colStep, 0, colStep]) {
+              const divider = new THREE.Mesh(dividerGeo, bodyMat);
+              divider.position.set(mx, shelvesStartY + totalShelvesH / 2, backThickness / 2 - 0.002);
+              divider.castShadow = enableShadows;
+              divider.receiveShadow = enableShadows;
+              addArchitecturalEdges(
+                divider,
+                edgeColorHex,
+                0.56,
+                edgeMaterials,
+                geometriesToDispose
+              );
+              unitGroup.add(divider);
+            }
           }
 
           // Numeric column markers 1..4 along top cornice lower edge (1 left -> 4 right)
@@ -2483,20 +2490,16 @@ export function buildPharmacy3DScene(params: {
 
           const boardThickness = 0.022;
           for (let s = 0; s < shelvesCount; s++) {
-            const shelfIdx = s + 1; // 1 = top shelf .. 9 = bottom shelf
+            const shelfIdx = s + 1; // 1 = top shelf .. shelvesCount = bottom shelf (7 or 9)
             const slotTopY = shelvesEndY - s * shelfSlotH;
             const slotBottomY = slotTopY - shelfSlotH;
             const slotCenterY = (slotTopY + slotBottomY) / 2;
-
-            const board = new THREE.Mesh(
-              trackGeo(new THREE.BoxGeometry(innerW, boardThickness, innerD)),
-              bodyMat
-            );
-            board.position.set(0, slotBottomY + boardThickness / 2, backThickness / 2);
-            board.castShadow = enableShadows;
-            board.receiveShadow = enableShadows;
-            addArchitecturalEdges(board, edgeColorHex, 0.58, edgeMaterials, geometriesToDispose);
-            unitGroup.add(board);
+            const isFineGlassShelf = isGlassGridCab && shelfIdx < shelvesCount;
+            const currentBoardThick = isFineGlassShelf
+              ? 0.018
+              : isGlassGridCab
+              ? 0.028
+              : boardThickness;
 
             let shelfHasAnyMed = false;
             for (let colIdx = 1; colIdx <= colCount; colIdx++) {
@@ -2507,27 +2510,62 @@ export function buildPharmacy3DScene(params: {
               }
             }
 
-            const lipMat = trackMat(
-              new THREE.MeshStandardMaterial({
-                color: shelfHasAnyMed ? zoneColor : isDark ? 0x475569 : 0x94a3b8,
-                roughness: 0.4,
-                metalness: 0.12,
-              })
-            );
-            structuralMaterials.push(lipMat);
-            const lip = new THREE.Mesh(
-              trackGeo(new THREE.BoxGeometry(innerW, boardThickness + 0.005, 0.018)),
-              lipMat
-            );
-            lip.position.set(0, slotBottomY + boardThickness / 2, D / 2 + 0.006);
-            unitGroup.add(lip);
+            if (isFineGlassShelf && glassMat && glassEdgeMat) {
+              // Shelves 1..6 on arriere-gauche-arriere: fine translucent glass board + cyan front glass rim
+              const glassBoard = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(innerW - 0.008, currentBoardThick, innerD)),
+                glassMat
+              );
+              glassBoard.position.set(0, slotBottomY + currentBoardThick / 2, backThickness / 2);
+              addArchitecturalEdges(
+                glassBoard,
+                0x38bdf8,
+                0.55,
+                edgeMaterials,
+                geometriesToDispose
+              );
+              unitGroup.add(glassBoard);
 
-            // Numeric shelf markers 1..9 along both outer vertical stiles (top -> bottom)
+              const glassRim = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(innerW - 0.006, currentBoardThick + 0.005, 0.016)),
+                glassEdgeMat
+              );
+              glassRim.position.set(0, slotBottomY + currentBoardThick / 2, D / 2 + 0.005);
+              unitGroup.add(glassRim);
+            } else {
+              // Level 7 bottom white plateau on arriere-gauche-arriere (or all shelves on 9×4 placards)
+              const board = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(innerW, currentBoardThick, innerD)),
+                bodyMat
+              );
+              board.position.set(0, slotBottomY + currentBoardThick / 2, backThickness / 2);
+              board.castShadow = enableShadows;
+              board.receiveShadow = enableShadows;
+              addArchitecturalEdges(board, edgeColorHex, 0.58, edgeMaterials, geometriesToDispose);
+              unitGroup.add(board);
+
+              const lipMat = trackMat(
+                new THREE.MeshStandardMaterial({
+                  color: shelfHasAnyMed ? zoneColor : isDark ? 0x475569 : 0x94a3b8,
+                  roughness: 0.4,
+                  metalness: 0.12,
+                })
+              );
+              structuralMaterials.push(lipMat);
+              const lip = new THREE.Mesh(
+                trackGeo(new THREE.BoxGeometry(innerW, currentBoardThick + 0.005, 0.018)),
+                lipMat
+              );
+              lip.position.set(0, slotBottomY + currentBoardThick / 2, D / 2 + 0.006);
+              unitGroup.add(lip);
+            }
+
+            // Numeric shelf markers 1..7 (or 1..9) along both outer vertical stiles (top -> bottom)
             addSideLevelBadge(shelfIdx, -W / 2 + sideThickness / 2, slotCenterY, D / 2 + 0.016);
             addSideLevelBadge(shelfIdx, W / 2 - sideThickness / 2, slotCenterY, D / 2 + 0.016);
 
-            const bayH = Math.max(0.06, shelfSlotH - boardThickness - 0.012);
-            const bayCenterY = slotCenterY + boardThickness * 0.25;
+            const bayH = Math.max(0.06, shelfSlotH - currentBoardThick - 0.012);
+            const bayCenterY = slotCenterY + currentBoardThick * 0.25;
 
             for (let colIdx = 1; colIdx <= colCount; colIdx++) {
               const colX = (colIdx - 2.5) * colStep;
@@ -2537,8 +2575,16 @@ export function buildPharmacy3DScene(params: {
 
               const baseCol = hasMeds
                 ? zoneColor.clone().lerp(new THREE.Color(isDark ? 0x1e293b : 0xffffff), 0.72)
-                : new THREE.Color(isDark ? 0x1e293b : 0xf1f5f9);
-              const idleOpacity = hasMeds ? 0.34 : 0.12;
+                : new THREE.Color(isDark ? 0x1e293b : isGlassGridCab ? 0xe0f2fe : 0xf1f5f9);
+              const idleOpacity = isGlassGridCab
+                ? hasMeds
+                  ? isDark
+                    ? 0.14
+                    : 0.08
+                  : 0.02
+                : hasMeds
+                ? 0.34
+                : 0.12;
 
               const bayMat = trackMat(
                 new THREE.MeshStandardMaterial({
@@ -2556,13 +2602,15 @@ export function buildPharmacy3DScene(params: {
                 bayMat
               );
               bayMesh.position.set(colX, bayCenterY, backThickness / 2 + 0.01);
-              addArchitecturalEdges(
-                bayMesh,
-                edgeColorHex,
-                0.28,
-                edgeMaterials,
-                geometriesToDispose
-              );
+              if (!isGlassGridCab) {
+                addArchitecturalEdges(
+                  bayMesh,
+                  edgeColorHex,
+                  0.28,
+                  edgeMaterials,
+                  geometriesToDispose
+                );
+              }
               unitGroup.add(bayMesh);
 
               registerCompartment({
@@ -2577,11 +2625,11 @@ export function buildPharmacy3DScene(params: {
                 hitSize: [colWidth + dividerThick * 0.65, shelfSlotH, innerD + 0.12],
                 hitPos: [colX, slotCenterY, backThickness / 2 + 0.04],
                 frameSize: [colWidth + 0.008, shelfSlotH - 0.004, innerD + 0.045],
-                framePos: [colX, slotCenterY + boardThickness * 0.16, backThickness / 2 + 0.01],
+                framePos: [colX, slotCenterY + currentBoardThick * 0.16, backThickness / 2 + 0.01],
                 slotWidth: colWidth - 0.028,
                 slotHeight: bayH,
                 slotDepth: innerD - 0.05,
-                supportTopY: slotBottomY + boardThickness,
+                supportTopY: slotBottomY + currentBoardThick,
                 frontZ: D / 2 - 0.12,
                 focusDistance: unit.id === 'arriere-gauche-arriere' ? 1.45 : 1.58,
                 hasMeds,

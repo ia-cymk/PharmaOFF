@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CAMERA_PRESETS,
+  COLLYRES_GRID_SHELVES,
   DEFAULT_PHARMACY_3D_LAYOUT,
   GRID_9X4_COLUMNS,
   GRID_9X4_SHELVES,
@@ -33,7 +34,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
 
     // 1 counter + 2 back blocks + 1 rear back-block face + 1 parapharmacy + 5 aisle cabinets + Armoire Tableaux + Frigo = 12 units
     assert.equal(layout.units.length, 12);
-    assert.equal(layout.version, 6);
+    assert.equal(layout.version, 7);
 
     const counter = layout.units.find((u) => u.id === 'comptoir')!;
     assert.equal(counter.drawersCount, 4);
@@ -45,10 +46,10 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(backLeft.shelvesCount, 6);
     assert.equal(backLeft.drawersCount, 2);
     assert.equal(isGridCabinetUnit(backLeft), false);
-    assert.equal(backLeftRear.shelvesCount, 9);
+    assert.equal(backLeftRear.shelvesCount, COLLYRES_GRID_SHELVES);
     assert.equal(backLeftRear.columnsCount, 4);
     assert.equal(backLeftRear.drawersCount, 0);
-    assert.equal(backLeftRear.zoneId, 'sirops');
+    assert.equal(backLeftRear.zoneId, 'collyres');
     assert.ok(Math.abs(backLeftRear.rotationY - Math.PI) < 0.001);
     assert.equal(isGridCabinetUnit(backLeftRear), true);
     assert.equal(backRight.shelvesCount, 6);
@@ -79,7 +80,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.ok(rightFace.rotationY > 0);
     const zonesById = Object.fromEntries(ZONES.map((z) => [z.id, z]));
     assert.equal(getUnitZoneColor(rightFace, zonesById), '#B45309');
-    assert.equal(getUnitZoneColor(backLeftRear, zonesById), '#7E22CE');
+    assert.equal(getUnitZoneColor(backLeftRear, zonesById), '#06B6D4');
 
     for (const cab of [...aisle1, ...aisle2, ...aisle3]) {
       if (isGridCabinetUnit(cab)) {
@@ -246,14 +247,22 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(resolvedGrid9.compartmentIndex, 9);
     assert.equal(resolvedGrid9.colonne, 4);
 
-    // Ensure Sirops meds resolve to Bloc Arrière-Gauche (Face Arrière) 9x4 grid, while legacy Placard 3 refs map to Placard 2-Droite (Face Droite)
-    const maxilase = MEDICATIONS.find((m) => m.id === 'maxilase-sirop')!;
-    const resolvedMaxilase = resolveMedication3DLocation(maxilase, layout7)!;
-    assert.equal(resolvedMaxilase.unitId, 'arriere-gauche-arriere');
-    assert.equal(resolvedMaxilase.colonne, 1);
+    // Ensure Collyres meds resolve to Bloc Arrière-Gauche (Face Arrière) 7x4 grid, while legacy Placard 3 refs map to Placard 2-Droite (Face Droite)
+    const artelac = MEDICATIONS.find((m) => m.id === 'collyre-artelac')!;
+    const resolvedArtelac = resolveMedication3DLocation(artelac, layout7)!;
+    assert.equal(resolvedArtelac.unitId, 'arriere-gauche-arriere');
+    assert.equal(resolvedArtelac.compartmentIndex, 1);
+    assert.equal(resolvedArtelac.colonne, 1);
+
+    const virgan = MEDICATIONS.find((m) => m.id === 'collyre-virgan')!;
+    const resolvedVirgan = resolveMedication3DLocation(virgan, layout7)!;
+    assert.equal(resolvedVirgan.unitId, 'arriere-gauche-arriere');
+    assert.equal(resolvedVirgan.compartmentIndex, 7);
+    assert.equal(resolvedVirgan.colonne, 4);
 
     const legacyPlacard3Med = {
-      ...maxilase,
+      ...artelac,
+      zoneId: 'sirops',
       furniture3dId: 'placard-3',
       emplacementExact: 'Placard 3 · Étagère 4 · Lettre M',
       compartmentIndex: 4,
@@ -264,7 +273,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(resolvedPlacard3.colonne, 1);
 
     const textOnlyRightFaceMed = {
-      ...maxilase,
+      ...artelac,
       furniture3dId: undefined,
       emplacementExact: 'Placard 2-Droite (Face Droite) · Étagère 2 · Lettre R',
       compartmentIndex: undefined,
@@ -316,7 +325,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
         { id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' },
       ],
     });
-    assert.equal(sanitized.version, 6);
+    assert.equal(sanitized.version, 7);
     assert.equal(sanitized.units.length, DEFAULT_PHARMACY_3D_LAYOUT.units.length);
     assert.equal(sanitized.parapharmacieDrawers, 4);
     assert.equal(sanitized.placardsShelves, 6);
@@ -342,7 +351,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       version: 2,
       units: [{ id: 'placard-3', name: 'Placard 3', zoneId: 'sirops' }],
     });
-    assert.equal(v2Default.version, 6);
+    assert.equal(v2Default.version, 7);
     const upgradedRightFace = v2Default.units.find(
       (u) => u.id === 'placard-2-droite-face-droite'
     )!;
@@ -352,20 +361,31 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(upgradedRightFace.columnsCount, 4);
     assert.match(upgradedRightFace.sortingRule, /gauche → droite/);
 
-    const v5Default = sanitizePharmacy3DLayout({
-      version: 5,
+    const v6Default = sanitizePharmacy3DLayout({
+      version: 6,
       units: [
+        {
+          id: 'arriere-gauche-arriere',
+          name: 'Bloc Arrière-Gauche (Face Arrière)',
+          zoneId: 'sirops',
+          visualColor: '#7E22CE',
+          shelvesCount: 9,
+          columnsCount: 4,
+          sortingRule:
+            'Sirops, Gouttes, Sachets, Suppos, Hygiène · 9 étagères (haut → bas) × 4 colonnes (gauche → droite)',
+        },
         {
           id: 'placard-1-gauche',
           sortingRule: 'ATB + Général A–Z · 9 étagères (haut → bas) × 4 colonnes (droite → gauche)',
         },
       ],
     });
-    assert.equal(v5Default.version, 6);
-    assert.match(
-      v5Default.units.find((u) => u.id === 'placard-1-gauche')!.sortingRule,
-      /gauche → droite/
-    );
+    assert.equal(v6Default.version, 7);
+    const upgradedRear = v6Default.units.find((u) => u.id === 'arriere-gauche-arriere')!;
+    assert.equal(upgradedRear.zoneId, 'collyres');
+    assert.equal(upgradedRear.visualColor, '#06B6D4');
+    assert.equal(upgradedRear.shelvesCount, 7);
+    assert.equal(upgradedRear.columnsCount, 4);
   });
 
   it('builds compact 3D badges, floor guidance routes from Comptoir, and fallback 3D targets', () => {
@@ -391,10 +411,10 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.ok(paraRoute.waypoints.every((w) => w.z >= 1.2));
 
     // Fallback 3D inference for unknown meds
-    const siropTarget = inferFallback3DLocation('Sirop Touplex', layout, ZONES)!;
-    assert.equal(siropTarget.zoneId, 'sirops');
-    assert.equal(siropTarget.unitId, 'arriere-gauche-arriere');
-    assert.equal(siropTarget.colonne, 1);
+    const collyreTarget = inferFallback3DLocation('Collyre Hylo', layout, ZONES)!;
+    assert.equal(collyreTarget.zoneId, 'collyres');
+    assert.equal(collyreTarget.unitId, 'arriere-gauche-arriere');
+    assert.ok((collyreTarget.colonne ?? 0) >= 1 && (collyreTarget.colonne ?? 0) <= 4);
 
     const generalZ = inferFallback3DLocation('Zyrtecine', layout, ZONES)!;
     assert.equal(generalZ.zoneId, 'general-az');
@@ -491,7 +511,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     assert.equal(getShelfSectionOffsetRatio(resolvedLegacy.sectionEtagere), 0);
   });
 
-  it('enforces exact 9x4 grid (36 cells per unit, left-to-right columns 1..4, top-to-bottom shelves 1..9) on the 3 dedicated faces', () => {
+  it('enforces exact 7x4 grid (28 cells) on arriere-gauche-arriere and 9x4 grid (36 cells) on the two placard grid faces', () => {
     const layout = cloneDefault3DLayout();
     const gridUnits = layout.units.filter((u) => isGridCabinetUnit(u));
     assert.deepEqual(
@@ -500,9 +520,11 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
     );
 
     for (const unit of gridUnits) {
-      assert.equal(unit.shelvesCount, GRID_9X4_SHELVES);
+      const expectedShelves =
+        unit.id === 'arriere-gauche-arriere' ? COLLYRES_GRID_SHELVES : GRID_9X4_SHELVES;
+      assert.equal(unit.shelvesCount, expectedShelves);
       assert.equal(unit.columnsCount, GRID_9X4_COLUMNS);
-      assert.equal(unit.shelvesCount * (unit.columnsCount ?? 0), 36);
+      assert.equal(unit.shelvesCount * (unit.columnsCount ?? 0), expectedShelves * 4);
     }
 
     // Opposing faces stay untouched

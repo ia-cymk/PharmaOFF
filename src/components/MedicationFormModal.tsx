@@ -14,6 +14,7 @@ import {
   deriveColonneFromLegacy,
   formatGridCellLabel,
   formatShelfSectionLabel,
+  getGridCabinetShelvesCount,
   sanitizeColonne,
 } from '../data/pharmacy3dLayout';
 import type { QuickMedicationInput } from '../utils/pharmacyStorage';
@@ -93,7 +94,7 @@ export function MedicationFormModal({
   const resolveDefaultUnitForZone = (targetZoneId: string, preferredUnitId?: string) => {
     if (preferredUnitId) return preferredUnitId;
     if (targetZoneId === 'atb-az') return 'placard-1-gauche';
-    if (targetZoneId === 'sirops') return 'arriere-gauche-arriere';
+    if (targetZoneId === 'collyres') return 'arriere-gauche-arriere';
     return undefined;
   };
 
@@ -115,7 +116,13 @@ export function MedicationFormModal({
           deriveColonneFromLegacy(initialMedication.sectionEtagere, 1)
       );
       setCompartmentIndex(
-        Math.max(1, Math.min(GRID_9X4_SHELVES, initialMedication.compartmentIndex ?? 1))
+        Math.max(
+          1,
+          Math.min(
+            getGridCabinetShelvesCount(initUnit),
+            initialMedication.compartmentIndex ?? 1
+          )
+        )
       );
       setSectionEtagere(initialMedication.sectionEtagere);
       setNoteRapide(initialMedication.regleParticuliere ?? '');
@@ -159,7 +166,13 @@ export function MedicationFormModal({
       setFurniture3dId(initUnit);
       setColonne(sanitizeColonne(default3DPrefill?.colonne) ?? 1);
       setCompartmentIndex(
-        Math.max(1, Math.min(GRID_9X4_SHELVES, default3DPrefill?.compartmentIndex ?? 1))
+        Math.max(
+          1,
+          Math.min(
+            getGridCabinetShelvesCount(initUnit),
+            default3DPrefill?.compartmentIndex ?? 1
+          )
+        )
       );
       setSectionEtagere(default3DPrefill?.sectionEtagere);
       setNoteRapide('');
@@ -189,11 +202,18 @@ export function MedicationFormModal({
 
   const selectedZone = sortedZones.find((z) => z.id === zoneId) ?? sortedZones[0];
   const isGridTarget = Boolean(furniture3dId && GRID_9X4_UNIT_IDS.has(furniture3dId));
+  const activeGridShelvesCount = isGridTarget
+    ? getGridCabinetShelvesCount(furniture3dId)
+    : GRID_9X4_SHELVES;
 
   const syncGridEmplacement = (unitId: string, nextCol: 1 | 2 | 3 | 4, nextEt: number) => {
     const unitLabel = GRID_UNIT_LABELS[unitId] ?? 'Rayon 9×4';
-    const initialLetter = nomCommercial.trim().charAt(0).toUpperCase();
     const cellLabel = formatGridCellLabel(nextCol, nextEt);
+    if (unitId === 'arriere-gauche-arriere') {
+      setEmplacementExact(`${unitLabel} · ${cellLabel}`);
+      return;
+    }
+    const initialLetter = nomCommercial.trim().charAt(0).toUpperCase();
     setEmplacementExact(
       initialLetter ? `${unitLabel} · ${cellLabel} · Lettre ${initialLetter}` : `${unitLabel} · ${cellLabel}`
     );
@@ -212,10 +232,12 @@ export function MedicationFormModal({
       if (!emplacementExact.trim() || emplacementExact.includes('Col.')) {
         syncGridEmplacement('placard-1-gauche', colonne, compartmentIndex);
       }
-    } else if (nextZone.id === 'sirops') {
+    } else if (nextZone.id === 'collyres') {
+      const clampedEt = Math.min(getGridCabinetShelvesCount('arriere-gauche-arriere'), compartmentIndex);
+      setCompartmentIndex(clampedEt);
       setFurniture3dId('arriere-gauche-arriere');
       if (!emplacementExact.trim() || emplacementExact.includes('Col.')) {
-        syncGridEmplacement('arriere-gauche-arriere', colonne, compartmentIndex);
+        syncGridEmplacement('arriere-gauche-arriere', colonne, clampedEt);
       }
     } else if (nextZone.id === 'pommades') {
       const keepRightFace =
@@ -537,7 +559,7 @@ export function MedicationFormModal({
             </div>
           )}
 
-          {/* Tactile 9×4 Grid Selector (Colonne 1..4 Left->Right & Étagère 1..9 Top->Bottom) or Standard Shelf Section */}
+          {/* Tactile 7×4 / 9×4 Grid Selector (Colonne 1..4 Left->Right & Étagère 1..7/9 Top->Bottom) or Standard Shelf Section */}
           {isGridTarget && furniture3dId ? (
             <div
               data-testid="med-form-grid-9x4-selector"
@@ -545,7 +567,7 @@ export function MedicationFormModal({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  Case exacte (Grille 9 × 4)
+                  Case exacte (Grille {activeGridShelvesCount} × 4)
                 </span>
                 <span className="font-mono text-xs font-extrabold text-[#047857] tabular-nums dark:text-emerald-400">
                   {formatGridCellLabel(colonne, compartmentIndex)}
@@ -587,14 +609,18 @@ export function MedicationFormModal({
 
               <div>
                 <span className="mb-1.5 block text-[11px] font-bold text-slate-600 dark:text-slate-400">
-                  Étagère (de haut 1 → bas 9)
+                  Étagère (de haut 1 → bas {activeGridShelvesCount})
                 </span>
                 <div
                   role="group"
-                  aria-label="Étagère 1 à 9 de haut en bas"
-                  className="grid grid-cols-5 gap-1.5 sm:grid-cols-9"
+                  aria-label={`Étagère 1 à ${activeGridShelvesCount} de haut en bas`}
+                  className={
+                    activeGridShelvesCount === 7
+                      ? 'grid grid-cols-4 gap-1.5 sm:grid-cols-7'
+                      : 'grid grid-cols-5 gap-1.5 sm:grid-cols-9'
+                  }
                 >
-                  {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((shelf) => {
+                  {Array.from({ length: activeGridShelvesCount }, (_, i) => i + 1).map((shelf) => {
                     const active = compartmentIndex === shelf;
                     return (
                       <button

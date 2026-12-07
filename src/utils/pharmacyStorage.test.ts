@@ -273,7 +273,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     });
 
     const migrated = loadPharmacyData(storage);
-    assert.equal(migrated.layout3d.version, 6);
+    assert.equal(migrated.layout3d.version, 7);
     assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
 
     const rightFace = migrated.layout3d.units.find(
@@ -285,18 +285,29 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     assert.equal(rightFace.columnsCount, 4);
     assert.equal(rightFace.visualColor, '#047857');
 
-    const siropsMeds = migrated.medications.filter((m) => m.zoneId === 'sirops');
-    assert.ok(siropsMeds.length >= 5);
-    for (const med of siropsMeds) {
-      assert.equal(med.furniture3dId, 'arriere-gauche-arriere');
+    const backLeftRear = migrated.layout3d.units.find(
+      (u) => u.id === 'arriere-gauche-arriere'
+    )!;
+    assert.equal(backLeftRear.zoneId, 'collyres');
+    assert.equal(backLeftRear.visualColor, '#06B6D4');
+    assert.equal(backLeftRear.shelvesCount, 7);
+    assert.equal(backLeftRear.columnsCount, 4);
+
+    const rearCollyresMeds = migrated.medications.filter(
+      (m) => m.furniture3dId === 'arriere-gauche-arriere'
+    );
+    assert.equal(rearCollyresMeds.length, 69);
+    for (const med of rearCollyresMeds) {
+      assert.equal(med.zoneId, 'collyres');
+      assert.equal(med.compartmentType, 'shelf');
+      assert.ok((med.compartmentIndex ?? 0) >= 1 && (med.compartmentIndex ?? 0) <= 7);
       assert.ok((med.colonne ?? 0) >= 1 && (med.colonne ?? 0) <= 4);
     }
 
-    const siropsZone = migrated.zones.find((z) => z.id === 'sirops')!;
-    assert.equal(
-      siropsZone.descriptionPhysique,
-      'Face arrière du Bloc Arrière-Gauche — Sirops, Gouttes, Sachets, Suppos, Hygiène'
-    );
+    const collyresZone = migrated.zones.find((z) => z.id === 'collyres')!;
+    assert.equal(collyresZone.nom, 'Collyres & Ophtalmo');
+    assert.equal(collyresZone.couleur, '#06B6D4');
+    assert.equal(collyresZone.nombreEtageres, 7);
   });
 
   it('migrates v3 localStorage to v4 adding Armoire Tableaux, Frigo 3D, Tableaux zone/examples while preserving user medications', () => {
@@ -372,7 +383,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
 
     const migrated = loadPharmacyData(storage);
     assert.equal(migrated.pharmacyName, 'Pharmacie Atlas');
-    assert.equal(migrated.layout3d.version, 6);
+    assert.equal(migrated.layout3d.version, 7);
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'tableaux'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'frigo'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere'));
@@ -570,7 +581,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       [PHARMACY_STORAGE_KEY]: JSON.stringify(v4Payload),
     });
     const autoMigrated = loadPharmacyData(v4Storage);
-    assert.equal(autoMigrated.layout3d.version, 6);
+    assert.equal(autoMigrated.layout3d.version, 7);
     assert.equal(
       autoMigrated.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.columnsCount,
       4
@@ -581,7 +592,11 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     );
     assert.equal(
       autoMigrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere')?.shelvesCount,
-      9
+      7
+    );
+    assert.equal(
+      autoMigrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere')?.zoneId,
+      'collyres'
     );
     const customV4 = autoMigrated.medications.find((m) => m.id === 'custom-atb-v4')!;
     // Derived cleanly from legacy sectionEtagere: 'droite' -> colonne 4 (left-to-right)

@@ -51,6 +51,7 @@ import {
   getCameraPresetForUnit,
   getCameraViewForUnit,
   getFocusedUnitIds,
+  getGridCabinetShelvesCount,
   getShelfSectionOffsetRatio,
   getUnitZoneColor,
   isGlassDisplayUnit,
@@ -3207,6 +3208,10 @@ export function Pharmacy3DMap({
       selectedCompartment?.compartmentType === 'shelf'
   );
 
+  const selectedGridShelvesCount = isGridUnitSelected
+    ? getGridCabinetShelvesCount(selectedUnit)
+    : GRID_9X4_SHELVES;
+
   const selectedColonne = isGridUnitSelected
     ? sanitizeColonne(selectedCompartment?.colonne) ?? 1
     : undefined;
@@ -4226,7 +4231,7 @@ export function Pharmacy3DMap({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                      Grille 9×4 · Colonne (Gauche 1 → Droite 4) &amp; Étagère (Haut 1 → Bas 9)
+                      Grille {selectedGridShelvesCount}×4 · Colonne (Gauche 1 → Droite 4) &amp; Étagère (Haut 1 → Bas {selectedGridShelvesCount})
                     </span>
                     <div
                       role="group"
@@ -4304,13 +4309,13 @@ export function Pharmacy3DMap({
                     })}
                   </div>
 
-                  {/* Shelves 1..9 top-to-bottom */}
+                  {/* Shelves 1..7 or 1..9 top-to-bottom */}
                   <div
                     role="group"
-                    aria-label="Étagère 1 à 9 de haut en bas"
+                    aria-label={`Étagère 1 à ${selectedGridShelvesCount} de haut en bas`}
                     className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5"
                   >
-                    {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((idx) => {
+                    {Array.from({ length: selectedGridShelvesCount }, (_, i) => i + 1).map((idx) => {
                       const active = selectedCompartment.compartmentIndex === idx;
                       const count =
                         medCountsByCompartment[
@@ -4624,14 +4629,18 @@ export function Pharmacy3DMap({
 
                       <div>
                         <span className="mb-1 block text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                          Étagère (Haut 1 → Bas 9)
+                          Étagère (Haut 1 → Bas {selectedGridShelvesCount})
                         </span>
                         <div
                           role="group"
-                          aria-label="Étagère 1 à 9 (Haut vers Bas)"
-                          className="grid grid-cols-9 gap-1"
+                          aria-label={`Étagère 1 à ${selectedGridShelvesCount} (Haut vers Bas)`}
+                          className={
+                            selectedGridShelvesCount === 7
+                              ? 'grid grid-cols-7 gap-1'
+                              : 'grid grid-cols-9 gap-1'
+                          }
                         >
-                          {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((et) => {
+                          {Array.from({ length: selectedGridShelvesCount }, (_, i) => i + 1).map((et) => {
                             const active = batchEtagere === et;
                             return (
                               <button
@@ -4760,10 +4769,14 @@ export function Pharmacy3DMap({
                       </div>
                       <div
                         role="group"
-                        aria-label="Étagère cible 1 à 9 (Haut vers Bas)"
-                        className="grid grid-cols-9 gap-1"
+                        aria-label={`Étagère cible 1 à ${selectedGridShelvesCount} (Haut vers Bas)`}
+                        className={
+                          selectedGridShelvesCount === 7
+                            ? 'grid grid-cols-7 gap-1'
+                            : 'grid grid-cols-9 gap-1'
+                        }
                       >
-                        {Array.from({ length: GRID_9X4_SHELVES }, (_, i) => i + 1).map((et) => {
+                        {Array.from({ length: selectedGridShelvesCount }, (_, i) => i + 1).map((et) => {
                           const active = moveEtagere === et;
                           return (
                             <button

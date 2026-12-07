@@ -3,6 +3,7 @@ import { RotateCcw, Save, SlidersHorizontal, X } from 'lucide-react';
 import {
   applyLayoutStructureParams,
   cloneDefault3DLayout,
+  getGridCabinetShelvesCount,
   isGridCabinetUnit,
   type Furniture3DUnit,
   type Pharmacy3DLayoutConfig,
@@ -61,8 +62,8 @@ export function Layout3DStructureModal({
           patch.zoneId !== undefined
             ? u.id === 'placard-2-droite-face-droite' && patch.zoneId === 'pommades'
               ? '#B45309'
-              : u.id === 'arriere-gauche-arriere' && patch.zoneId === 'sirops'
-              ? '#7E22CE'
+              : u.id === 'arriere-gauche-arriere' && patch.zoneId === 'collyres'
+              ? '#06B6D4'
               : u.id === 'tableaux' && patch.zoneId === 'tableaux'
               ? '#DC2626'
               : u.id === 'frigo' && patch.zoneId === 'frigo'
@@ -98,7 +99,7 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 6,
+        version: 7,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
         tableauxShelves,
@@ -165,8 +166,7 @@ export function Layout3DStructureModal({
         {/* Scrollable Body */}
         <div className="space-y-5 overflow-y-auto p-5">
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] font-semibold leading-relaxed text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-100">
-            Grille fixe 9×4 (36 cases · Gauche 1 → Droite 4, Haut 1 → Bas 9) sur Placard 1-Gauche,
-            Placard 2-Droite (Face Droite) et Face Arrière du Bloc Arrière-Gauche.
+            Grilles fixes 4 colonnes (Gauche 1 → Droite 4) : 7×4 (28 cases Collyres) sur la Face Arrière du Bloc Arrière-Gauche, et 9×4 (36 cases) sur Placard 1-Gauche &amp; Placard 2-Droite (Face Droite).
           </div>
 
           {/* Quick Structural Dimensions */}
@@ -309,7 +309,8 @@ export function Layout3DStructureModal({
                           <span>Nom du meuble</span>
                           {isGridCabinetUnit(unit) && (
                             <span className="font-mono text-[10px] font-extrabold text-[#047857] tabular-nums dark:text-emerald-400">
-                              9×4 (36 cases)
+                              {getGridCabinetShelvesCount(unit)}×4 (
+                              {getGridCabinetShelvesCount(unit) * 4} cases)
                             </span>
                           )}
                         </label>

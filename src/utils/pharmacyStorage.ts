@@ -447,7 +447,7 @@ function isGridUnitTarget(
   }
   return (
     med.zoneId === 'atb-az' ||
-    med.zoneId === 'sirops' ||
+    (med.zoneId === 'collyres' && !/bloc\s+arri[eè]re[-\s]?gauche\s*[·-]\s*(?:niveau|etagere|tiroir)/i.test(med.emplacementExact)) ||
     /placard\s*1[-\s]?gauche|face\s*droite|placard\s*3|arri[eè]re[-\s]?gauche.*arri[eè]re/i.test(
       med.emplacementExact
     )
@@ -563,8 +563,9 @@ export function loadPharmacyData(
     const needsV4Migration = numericLayoutVersion < 4;
     const needsV5Migration = numericLayoutVersion < 5;
     const needsV6Migration = numericLayoutVersion < 6;
+    const needsV7Migration = numericLayoutVersion < 7;
 
-    // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux), and v5/v6 (3× 9×4 grid cabinets)
+    // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux), v5/v6 (9×4 grids), and v7 (Collyres & Ophtalmo 7×4)
     let migratedZones = zones.map((z) => {
       let nextZone = z;
       if (
@@ -593,14 +594,16 @@ export function loadPharmacyData(
           };
         }
       }
-      if ((needsV5Migration || needsV6Migration) && nextZone.id === 'sirops') {
+      if ((needsV5Migration || needsV6Migration || needsV7Migration) && nextZone.id === 'sirops') {
         const defaultSirops = ZONES.find((dz) => dz.id === 'sirops');
         if (
           defaultSirops &&
           (nextZone.descriptionPhysique ===
             'Placard 2-Droite (Face Droite), Allée 3 — étagères côté droit' ||
             nextZone.descriptionPhysique ===
-              'Rayonnage bas mural à droite du comptoir, étagères profondes')
+              'Rayonnage bas mural à droite du comptoir, étagères profondes' ||
+            nextZone.descriptionPhysique ===
+              'Face arrière du Bloc Arrière-Gauche — Sirops, Gouttes, Sachets, Suppos, Hygiène')
         ) {
           nextZone = {
             ...nextZone,
@@ -619,6 +622,21 @@ export function loadPharmacyData(
             ...nextZone,
             descriptionPhysique: defaultPommades.descriptionPhysique,
           };
+        }
+      }
+      if (needsV7Migration && nextZone.id === 'collyres') {
+        const defaultCollyres = ZONES.find((dz) => dz.id === 'collyres');
+        if (defaultCollyres) {
+          const isUntouchedCollyres =
+            nextZone.nom === 'Collyres & ORL' || nextZone.couleur === '#0F766E';
+          if (isUntouchedCollyres) {
+            nextZone = {
+              ...defaultCollyres,
+              ordre: nextZone.ordre,
+              etageres: [...defaultCollyres.etageres],
+              photoDataUrl: nextZone.photoDataUrl,
+            };
+          }
         }
       }
       return nextZone;
@@ -653,7 +671,7 @@ export function loadPharmacyData(
       'Linéaire Parapharmacie · Étagère 1 · Solaires': 'Linéaire Parapharmacie · Niveau 1 (Plateau bas) · Solaires',
     };
 
-    const medications = rawMeds
+    let medications = rawMeds
       .map((m, idx) => sanitizeMedication(m, fallbackZoneId, idx))
       .filter((m): m is Medication => m !== null)
       .map((m) => {
@@ -689,6 +707,28 @@ export function loadPharmacyData(
             questionsPatient: [...sampleMed.questionsPatient],
           });
           existingMedIds.add(sampleMed.id);
+        }
+      }
+    }
+
+    // On v7 upgrade, replace medications linked to arriere-gauche-arriere with the full Collyres 7×4 inventory
+    // while keeping all medications and user modifications on every other furniture unit untouched
+    if (needsV7Migration) {
+      medications = medications.filter((m) => m.furniture3dId !== 'arriere-gauche-arriere');
+      const existingMedIds = new Set(medications.map((m) => m.id));
+      const defaultCollyresRearMeds = MEDICATIONS.filter(
+        (m) => m.furniture3dId === 'arriere-gauche-arriere'
+      );
+      for (const collyreMed of defaultCollyresRearMeds) {
+        if (!existingMedIds.has(collyreMed.id)) {
+          medications.push({
+            ...collyreMed,
+            zoneId: validZoneIds.has('collyres') ? 'collyres' : fallbackZoneId,
+            phraseComptoir: { ...collyreMed.phraseComptoir },
+            conseilComptoir: [...collyreMed.conseilComptoir],
+            questionsPatient: [...collyreMed.questionsPatient],
+          });
+          existingMedIds.add(collyreMed.id);
         }
       }
     }
