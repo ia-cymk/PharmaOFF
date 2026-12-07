@@ -1,4 +1,5 @@
 import { COLLYRES_INVENTORY_MEDICATIONS } from './collyresInventoryData';
+import { PLACARD_2_DROITE_INVENTORY_MEDICATIONS } from './placard2DroiteInventoryData';
 
 export type TypeMeuble = 'Rayonnage' | 'Tiroirs' | 'Frigo' | 'Bacs';
 
@@ -581,6 +582,7 @@ export const MEDICATIONS: Medication[] = [
     ],
   },
   ...COLLYRES_INVENTORY_MEDICATIONS,
+  ...PLACARD_2_DROITE_INVENTORY_MEDICATIONS,
   {
     id: 'smecta-3g',
     nomCommercial: 'Smecta',

@@ -273,7 +273,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     });
 
     const migrated = loadPharmacyData(storage);
-    assert.equal(migrated.layout3d.version, 7);
+    assert.equal(migrated.layout3d.version, 8);
     assert.equal(migrated.layout3d.units.some((u) => u.id === 'placard-3'), false);
 
     const rightFace = migrated.layout3d.units.find(
@@ -383,7 +383,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
 
     const migrated = loadPharmacyData(storage);
     assert.equal(migrated.pharmacyName, 'Pharmacie Atlas');
-    assert.equal(migrated.layout3d.version, 7);
+    assert.equal(migrated.layout3d.version, 8);
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'tableaux'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'frigo'));
     assert.ok(migrated.layout3d.units.find((u) => u.id === 'arriere-gauche-arriere'));
@@ -581,7 +581,7 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       [PHARMACY_STORAGE_KEY]: JSON.stringify(v4Payload),
     });
     const autoMigrated = loadPharmacyData(v4Storage);
-    assert.equal(autoMigrated.layout3d.version, 7);
+    assert.equal(autoMigrated.layout3d.version, 8);
     assert.equal(
       autoMigrated.layout3d.units.find((u) => u.id === 'placard-1-gauche')?.columnsCount,
       4
@@ -601,6 +601,16 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
     const customV4 = autoMigrated.medications.find((m) => m.id === 'custom-atb-v4')!;
     // Derived cleanly from legacy sectionEtagere: 'droite' -> colonne 4 (left-to-right)
     assert.equal(customV4.colonne, 4);
+
+    // Verify v8 migration populated all 152 products on placard-2-droite-face-droite while leaving 4-1, 4-7, 4-8, 4-9 empty
+    const p2dMeds = autoMigrated.medications.filter(
+      (m) => m.furniture3dId === 'placard-2-droite-face-droite'
+    );
+    assert.equal(p2dMeds.length, 152);
+    assert.equal(
+      p2dMeds.some((m) => m.colonne === 4 && [1, 7, 8, 9].includes(m.compartmentIndex ?? 0)),
+      false
+    );
 
     // JSON import without colonne on 9x4 grid cabinets succeeds with clean default
     const importWithoutColonne = JSON.stringify({

@@ -34,7 +34,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
 
     // 1 counter + 2 back blocks + 1 rear back-block face + 1 parapharmacy + 5 aisle cabinets + Armoire Tableaux + Frigo = 12 units
     assert.equal(layout.units.length, 12);
-    assert.equal(layout.version, 7);
+    assert.equal(layout.version, 8);
 
     const counter = layout.units.find((u) => u.id === 'comptoir')!;
     assert.equal(counter.drawersCount, 4);
@@ -325,7 +325,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
         { id: 'placard-3', name: 'Placard Sirops Custom', zoneId: 'sirops' },
       ],
     });
-    assert.equal(sanitized.version, 7);
+    assert.equal(sanitized.version, 8);
     assert.equal(sanitized.units.length, DEFAULT_PHARMACY_3D_LAYOUT.units.length);
     assert.equal(sanitized.parapharmacieDrawers, 4);
     assert.equal(sanitized.placardsShelves, 6);
@@ -351,7 +351,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       version: 2,
       units: [{ id: 'placard-3', name: 'Placard 3', zoneId: 'sirops' }],
     });
-    assert.equal(v2Default.version, 7);
+    assert.equal(v2Default.version, 8);
     const upgradedRightFace = v2Default.units.find(
       (u) => u.id === 'placard-2-droite-face-droite'
     )!;
@@ -380,7 +380,7 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
         },
       ],
     });
-    assert.equal(v6Default.version, 7);
+    assert.equal(v6Default.version, 8);
     const upgradedRear = v6Default.units.find((u) => u.id === 'arriere-gauche-arriere')!;
     assert.equal(upgradedRear.zoneId, 'collyres');
     assert.equal(upgradedRear.visualColor, '#06B6D4');
@@ -557,6 +557,30 @@ describe('pharmacy3dLayout architecture & medication resolver', () => {
       rearRoute.routeText,
       'Entrée arrière › Bloc Arrière-Gauche (Face Arrière) › Col. 3 · Ét. 6'
     );
+
+    // Verify all 152 products in Placard 2-Droite (Face Droite) and the 4 empty cells (4-1, 4-7, 4-8, 4-9)
+    const p2dMeds = MEDICATIONS.filter(
+      (m) => m.furniture3dId === 'placard-2-droite-face-droite'
+    );
+    assert.equal(p2dMeds.length, 152);
+    const cellCounts = new Map<string, number>();
+    for (const med of p2dMeds) {
+      assert.equal(med.zoneId, 'pommades');
+      assert.equal(med.compartmentType, 'shelf');
+      assert.ok((med.colonne ?? 0) >= 1 && (med.colonne ?? 0) <= 4);
+      assert.ok((med.compartmentIndex ?? 0) >= 1 && (med.compartmentIndex ?? 0) <= 9);
+      assert.equal(
+        med.emplacementExact,
+        `Placard 2-Droite (Face Droite) · Col. ${med.colonne} · Ét. ${med.compartmentIndex}`
+      );
+      const key = `${med.colonne}-${med.compartmentIndex}`;
+      cellCounts.set(key, (cellCounts.get(key) ?? 0) + 1);
+    }
+    assert.equal(cellCounts.get('4-1') ?? 0, 0);
+    assert.equal(cellCounts.get('4-7') ?? 0, 0);
+    assert.equal(cellCounts.get('4-8') ?? 0, 0);
+    assert.equal(cellCounts.get('4-9') ?? 0, 0);
+    assert.equal(cellCounts.size, 32);
   });
 });
 

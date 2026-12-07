@@ -564,6 +564,7 @@ export function loadPharmacyData(
     const needsV5Migration = numericLayoutVersion < 5;
     const needsV6Migration = numericLayoutVersion < 6;
     const needsV7Migration = numericLayoutVersion < 7;
+    const needsV8Migration = numericLayoutVersion < 8;
 
     // Migrate zones cleanly for v3 (Sirops), v4 (Frigo 3D + Tableaux), v5/v6 (9×4 grids), and v7 (Collyres & Ophtalmo 7×4)
     let migratedZones = zones.map((z) => {
@@ -729,6 +730,30 @@ export function loadPharmacyData(
             questionsPatient: [...collyreMed.questionsPatient],
           });
           existingMedIds.add(collyreMed.id);
+        }
+      }
+    }
+
+    // On v8 upgrade, replace only medications linked to placard-2-droite-face-droite with the full 4×9 inventory
+    // while keeping all medications and user modifications on every other furniture unit untouched
+    if (needsV8Migration) {
+      medications = medications.filter(
+        (m) => m.furniture3dId !== 'placard-2-droite-face-droite'
+      );
+      const existingMedIds = new Set(medications.map((m) => m.id));
+      const defaultPlacard2DroiteFaceDroiteMeds = MEDICATIONS.filter(
+        (m) => m.furniture3dId === 'placard-2-droite-face-droite'
+      );
+      for (const p2dMed of defaultPlacard2DroiteFaceDroiteMeds) {
+        if (!existingMedIds.has(p2dMed.id)) {
+          medications.push({
+            ...p2dMed,
+            zoneId: validZoneIds.has('pommades') ? 'pommades' : fallbackZoneId,
+            phraseComptoir: { ...p2dMed.phraseComptoir },
+            conseilComptoir: [...p2dMed.conseilComptoir],
+            questionsPatient: [...p2dMed.questionsPatient],
+          });
+          existingMedIds.add(p2dMed.id);
         }
       }
     }

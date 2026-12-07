@@ -69,7 +69,7 @@ export interface Furniture3DUnit {
 }
 
 export interface Pharmacy3DLayoutConfig {
-  version: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  version: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
   parapharmacieDrawers: 4 | 5;
   placardsShelves: 6 | 7;
   tableauxShelves: 4 | 5;
@@ -320,7 +320,7 @@ export const FLOOR_MARKERS: FloorMarkerConfig[] = [
 ];
 
 export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
-  version: 7,
+  version: 8,
   parapharmacieDrawers: 5,
   placardsShelves: 7,
   tableauxShelves: 5,
@@ -530,7 +530,7 @@ export const DEFAULT_PHARMACY_3D_LAYOUT: Pharmacy3DLayoutConfig = {
 
 export function cloneDefault3DLayout(): Pharmacy3DLayoutConfig {
   return {
-    version: 7,
+    version: 8,
     parapharmacieDrawers: DEFAULT_PHARMACY_3D_LAYOUT.parapharmacieDrawers,
     placardsShelves: DEFAULT_PHARMACY_3D_LAYOUT.placardsShelves,
     tableauxShelves: DEFAULT_PHARMACY_3D_LAYOUT.tableauxShelves,
@@ -576,7 +576,7 @@ export function applyLayoutStructureParams(
 
   return {
     ...layout,
-    version: 7,
+    version: 8,
     parapharmacieDrawers: nextParaDrawers,
     placardsShelves: nextPlacardShelves,
     tableauxShelves: nextTableauxShelves,
@@ -797,7 +797,7 @@ export function sanitizePharmacy3DLayout(
   });
 
   return {
-    version: 7,
+    version: 8,
     parapharmacieDrawers,
     placardsShelves,
     tableauxShelves,

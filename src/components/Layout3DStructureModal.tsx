@@ -99,7 +99,7 @@ export function Layout3DStructureModal({
 
     const nextLayout = applyLayoutStructureParams(
       {
-        version: 7,
+        version: 8,
         parapharmacieDrawers: paraDrawers,
         placardsShelves,
         tableauxShelves,
