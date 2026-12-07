@@ -1,25 +1,30 @@
-import { AlertTriangle, Box, ChevronRight, MapPin, Snowflake } from 'lucide-react';
+import { AlertTriangle, Box, ChevronRight, MapPin, Snowflake, Star } from 'lucide-react';
 import type { Medication, Zone } from '../data/pharmacyData';
 
 interface MedicationCardProps {
   medication: Medication;
   zone: Zone;
   isSelected: boolean;
+  isFavorite?: boolean;
   onSelect: (medication: Medication) => void;
   onViewIn3D?: (medication: Medication) => void;
+  onToggleFavorite?: (medicationId: string) => void;
 }
 
 export function MedicationCard({
   medication,
   zone,
   isSelected,
+  isFavorite = false,
   onSelect,
   onViewIn3D,
+  onToggleFavorite,
 }: MedicationCardProps) {
   const isColdChain = medication.frigo || zone.id === 'frigo';
 
   return (
     <article
+      data-med-id={medication.id}
       className={`group flex w-full overflow-hidden rounded-2xl border bg-white text-left transition-colors dark:bg-[#121A26] ${
         isSelected
           ? 'border-[#047857] ring-2 ring-[#047857]/15 dark:border-emerald-400 dark:ring-emerald-400/20'
@@ -51,18 +56,47 @@ export function MedicationCard({
             </p>
           </div>
 
-          {onViewIn3D && (
-            <button
-              type="button"
-              onClick={() => onViewIn3D(medication)}
-              aria-label={`Localiser ${medication.nomCommercial} en 3D (${zone.nom}, ${medication.emplacementExact})`}
-              data-testid={`med-card-locate-3d-${medication.id}`}
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-[#F6F7F9] px-3 text-xs font-bold text-slate-900 transition-colors hover:border-[#047857] hover:bg-emerald-50 hover:text-[#047857] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-emerald-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
-            >
-              <Box className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
-              <span>3D</span>
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(medication.id)}
+                aria-pressed={isFavorite}
+                aria-label={
+                  isFavorite
+                    ? `Retirer ${medication.nomCommercial} des favoris comptoir`
+                    : `Épingler ${medication.nomCommercial} en favori comptoir`
+                }
+                title={
+                  isFavorite ? 'Retirer des favoris comptoir' : 'Épingler en favori comptoir'
+                }
+                data-testid={`med-card-favorite-${medication.id}`}
+                className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
+                  isFavorite
+                    ? 'border-amber-300 bg-amber-50 text-amber-500 hover:bg-amber-100/80 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-400 dark:hover:bg-amber-950/80'
+                    : 'border-slate-200 bg-[#F6F7F9] text-slate-400 hover:border-amber-300 hover:bg-amber-50/50 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-500 dark:hover:border-amber-500/40 dark:hover:text-amber-400'
+                }`}
+              >
+                <Star
+                  className={`h-4 w-4 ${isFavorite ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+
+            {onViewIn3D && (
+              <button
+                type="button"
+                onClick={() => onViewIn3D(medication)}
+                aria-label={`Localiser ${medication.nomCommercial} en 3D (${zone.nom}, ${medication.emplacementExact})`}
+                data-testid={`med-card-locate-3d-${medication.id}`}
+                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-[#F6F7F9] px-3 text-xs font-bold text-slate-900 transition-colors hover:border-[#047857] hover:bg-emerald-50 hover:text-[#047857] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-emerald-400 dark:hover:bg-emerald-950/60 dark:hover:text-emerald-300"
+              >
+                <Box className="h-4 w-4 shrink-0 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
+                <span>3D</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Main Card Body -> Opens Counter Counseling Sheet */}

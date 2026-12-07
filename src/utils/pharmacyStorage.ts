@@ -18,11 +18,20 @@ import { normalizeText } from './fuzzySearch';
 
 export const PHARMACY_STORAGE_KEY = 'officinemap-db-v1';
 
+export const DEFAULT_FAVORITE_IDS: readonly string[] = [
+  'doliprane-1000',
+  'augmentin-1g',
+  'spasfon-lyoc',
+  'smecta-3g',
+  'fervex-adulte',
+];
+
 export interface PharmacyStateData {
   pharmacyName: string;
   zones: Zone[];
   medications: Medication[];
   layout3d: Pharmacy3DLayoutConfig;
+  favoriteIds: string[];
 }
 
 export interface PharmacyExportPayload {
@@ -32,6 +41,7 @@ export interface PharmacyExportPayload {
   zones: Zone[];
   medications: Medication[];
   layout3d: Pharmacy3DLayoutConfig;
+  favoriteIds?: string[];
 }
 
 export interface ImportStats {
@@ -77,17 +87,51 @@ export const ZONE_COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Ardoise comptoir', hex: '#334155' },
 ];
 
+export function sanitizeFavoriteIds(
+  raw: unknown,
+  validMedIds?: Set<string>
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim();
+    if (!id || seen.has(id)) continue;
+    if (validMedIds && !validMedIds.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+
+  return result;
+}
+
+export function resolveInitialFavoriteIds(
+  raw: unknown,
+  validMedIds: Set<string>
+): string[] {
+  if (Array.isArray(raw)) {
+    return sanitizeFavoriteIds(raw, validMedIds);
+  }
+  return DEFAULT_FAVORITE_IDS.filter((id) => validMedIds.has(id));
+}
+
 export function cloneDefaultData(): PharmacyStateData {
+  const medications = MEDICATIONS.map((m) => ({
+    ...m,
+    phraseComptoir: { ...m.phraseComptoir },
+    conseilComptoir: [...m.conseilComptoir],
+    questionsPatient: [...m.questionsPatient],
+  }));
+  const validMedIds = new Set(medications.map((m) => m.id));
+
   return {
     pharmacyName: 'Mon Officine',
     zones: ZONES.map((z) => ({ ...z, etageres: [...z.etageres] })),
-    medications: MEDICATIONS.map((m) => ({
-      ...m,
-      phraseComptoir: { ...m.phraseComptoir },
-      conseilComptoir: [...m.conseilComptoir],
-      questionsPatient: [...m.questionsPatient],
-    })),
+    medications,
     layout3d: cloneDefault3DLayout(),
+    favoriteIds: DEFAULT_FAVORITE_IDS.filter((id) => validMedIds.has(id)),
   };
 }
 
@@ -501,6 +545,8 @@ export function loadPharmacyData(
       }
     }
 
+    const validMedIds = new Set(medications.map((m) => m.id));
+
     return {
       pharmacyName:
         typeof parsed.pharmacyName === 'string' && parsed.pharmacyName.trim()
@@ -509,6 +555,7 @@ export function loadPharmacyData(
       zones: migratedZones,
       medications,
       layout3d: sanitizePharmacy3DLayout(parsed.layout3d, validZoneIds),
+      favoriteIds: resolveInitialFavoriteIds(parsed.favoriteIds, validMedIds),
     };
   } catch {
     return cloneDefaultData();
@@ -537,6 +584,7 @@ export function savePharmacyData(
         zones: data.zones,
         medications: data.medications,
         layout3d: data.layout3d,
+        favoriteIds: data.favoriteIds,
       })
     );
   } catch {
@@ -552,6 +600,7 @@ export function exportPharmacyJson(data: PharmacyStateData): string {
     zones: [...data.zones].sort((a, b) => a.ordre - b.ordre),
     medications: data.medications,
     layout3d: data.layout3d,
+    favoriteIds: data.favoriteIds,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -613,6 +662,10 @@ export function parseAndValidatePharmacyImport(
     ? sanitizePharmacy3DLayout(obj.layout3d, validZoneIds)
     : undefined;
 
+  const favoriteIds = Array.isArray(obj.favoriteIds)
+    ? sanitizeFavoriteIds(obj.favoriteIds)
+    : undefined;
+
   return {
     ok: true,
     data: {
@@ -623,6 +676,7 @@ export function parseAndValidatePharmacyImport(
       zones,
       medications,
       layout3d,
+      favoriteIds,
     },
   };
 }
@@ -634,6 +688,7 @@ export function mergePharmacyData(
     zones: Zone[];
     medications: Medication[];
     layout3d?: Pharmacy3DLayoutConfig;
+    favoriteIds?: string[];
   },
   mode: 'replace' | 'merge'
 ): PharmacyStateData & { stats: ImportStats } {
@@ -650,6 +705,7 @@ export function mergePharmacyData(
       const normalized = validZoneIds.has(m.zoneId) ? m : { ...m, zoneId: fallbackZoneId };
       return migrateMedicationFromPlacard3(normalized);
     });
+    const validMedIds = new Set(nextMeds.map((m) => m.id));
 
     return {
       pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
@@ -659,6 +715,7 @@ export function mergePharmacyData(
         incoming.layout3d ?? current.layout3d,
         validZoneIds
       ),
+      favoriteIds: resolveInitialFavoriteIds(incoming.favoriteIds, validMedIds),
       stats: {
         zonesAdded: nextZones.length,
         zonesUpdated: 0,
@@ -702,14 +759,22 @@ export function mergePharmacyData(
     medMap.set(normalizedMed.id, normalizedMed);
   }
 
+  const nextMeds = Array.from(medMap.values());
+  const validMedIds = new Set(nextMeds.map((m) => m.id));
+  const mergedFavorites = sanitizeFavoriteIds(
+    [...current.favoriteIds, ...(incoming.favoriteIds ?? [])],
+    validMedIds
+  );
+
   return {
     pharmacyName: incoming.pharmacyName ?? current.pharmacyName,
     zones: nextZones,
-    medications: Array.from(medMap.values()),
+    medications: nextMeds,
     layout3d: sanitizePharmacy3DLayout(
       incoming.layout3d ?? current.layout3d,
       validZoneIds
     ),
+    favoriteIds: mergedFavorites,
     stats: {
       zonesAdded,
       zonesUpdated,

@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { KeyboardEvent, RefObject } from 'react';
 import { Moon, Pill, Search, Sun, X } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -7,6 +7,7 @@ interface SearchHeaderProps {
   query: string;
   onQueryChange: (value: string) => void;
   onClear: () => void;
+  onSearchKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   inputRef: RefObject<HTMLInputElement | null>;
   isDark: boolean;
   onToggleDark: () => void;
@@ -17,6 +18,7 @@ export function SearchHeader({
   query,
   onQueryChange,
   onClear,
+  onSearchKeyDown,
   inputRef,
   isDark,
   onToggleDark,
@@ -79,10 +81,11 @@ export function SearchHeader({
               spellCheck={false}
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
+              onKeyDown={onSearchKeyDown}
               placeholder="Nom, DCI ou forme (ex : Augmentin, paracétamol)…"
-              className="h-11 w-full rounded-xl border border-slate-300 bg-[#F6F7F9] pl-10 pr-12 text-base font-medium text-slate-950 placeholder:text-slate-500 transition-colors focus:border-[#047857] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-emerald-400 dark:focus:bg-slate-950 [&::-webkit-search-cancel-button]:hidden"
+              className="h-11 w-full rounded-xl border border-slate-300 bg-[#F6F7F9] pl-10 pr-12 text-base font-medium text-slate-950 placeholder:text-slate-500 transition-colors focus:border-[#047857] focus:bg-white focus:outline-none md:pr-20 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:placeholder:text-slate-400 dark:focus:border-emerald-400 dark:focus:bg-slate-950 [&::-webkit-search-cancel-button]:hidden"
             />
-            {query.length > 0 && (
+            {query.length > 0 ? (
               <button
                 type="button"
                 onClick={onClear}
@@ -91,6 +94,14 @@ export function SearchHeader({
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
+            ) : (
+              <kbd
+                aria-hidden="true"
+                data-testid="search-shortcut-hint"
+                className="pointer-events-none absolute right-2.5 hidden items-center rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-semibold text-slate-400 shadow-2xs md:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+              >
+                Ctrl K
+              </kbd>
             )}
           </div>
         )}

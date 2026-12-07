@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
   parseAndValidatePharmacyImport,
+  resolveInitialFavoriteIds,
   type PharmacyStateData,
 } from '../utils/pharmacyStorage';
 import { sanitizePharmacy3DLayout } from '../data/pharmacy3dLayout';
@@ -137,6 +138,8 @@ export async function pullPharmacyState(syncCode?: string): Promise<SyncResult> 
       return { ok: false, mode: 'cloud', error: parsed.error };
     }
 
+    const validMedIds = new Set(parsed.data.medications.map((m) => m.id));
+
     return {
       ok: true,
       mode: 'cloud',
@@ -150,6 +153,7 @@ export async function pullPharmacyState(syncCode?: string): Promise<SyncResult> 
           parsed.data.layout3d,
           new Set(parsed.data.zones.map((z) => z.id))
         ),
+        favoriteIds: resolveInitialFavoriteIds(parsed.data.favoriteIds, validMedIds),
       },
     };
   } catch (err) {
@@ -187,6 +191,7 @@ export async function pushPharmacyState(
           zones: state.zones,
           medications: state.medications,
           layout3d: state.layout3d,
+          favoriteIds: state.favoriteIds,
         },
         updated_at: updatedAt,
       },
@@ -238,6 +243,7 @@ export function subscribeToPharmacySync(
             : JSON.stringify(record.payload);
         const parsed = parseAndValidatePharmacyImport(rawJson);
         if (parsed.ok && parsed.data.zones.length > 0) {
+          const validMedIds = new Set(parsed.data.medications.map((m) => m.id));
           onRemoteUpdate(
             {
               pharmacyName: parsed.data.pharmacyName || 'Mon Officine',
@@ -247,6 +253,7 @@ export function subscribeToPharmacySync(
                 parsed.data.layout3d,
                 new Set(parsed.data.zones.map((z) => z.id))
               ),
+              favoriteIds: resolveInitialFavoriteIds(parsed.data.favoriteIds, validMedIds),
             },
             record.updated_at
           );

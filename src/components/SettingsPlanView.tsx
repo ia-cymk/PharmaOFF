@@ -26,6 +26,7 @@ interface SettingsPlanViewProps {
   zones: Zone[];
   medications: Medication[];
   layout3d: Pharmacy3DLayoutConfig;
+  favoriteIds: string[];
   countsByZone: Record<string, number>;
   syncCode: string;
   isCloudConfigured: boolean;
@@ -50,6 +51,7 @@ export function SettingsPlanView({
   zones,
   medications,
   layout3d,
+  favoriteIds,
   countsByZone,
   syncCode,
   isCloudConfigured,
@@ -98,6 +100,7 @@ export function SettingsPlanView({
     zones,
     medications,
     layout3d,
+    favoriteIds,
   });
 
   const handleDownloadJson = () => {

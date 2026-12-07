@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_FAVORITE_IDS,
   PHARMACY_STORAGE_KEY,
   cloneDefaultData,
   createQuickMedication,
@@ -395,6 +396,45 @@ describe('pharmacyStorage persistence & JSON import/export', () => {
       assert.equal(med.furniture3dId, 'frigo');
       assert.equal(med.compartmentType, 'shelf');
       assert.ok((med.compartmentIndex ?? 0) >= 1 && (med.compartmentIndex ?? 0) <= 4);
+    }
+  });
+
+  it('seeds default counter favorites on first launch and preserves favorites across localStorage and JSON export/import', () => {
+    const emptyStorage = createMemoryStorage();
+    const initial = loadPharmacyData(emptyStorage);
+    assert.deepEqual(initial.favoriteIds, [...DEFAULT_FAVORITE_IDS]);
+    assert.ok(initial.favoriteIds.includes('doliprane-1000'));
+    assert.ok(initial.favoriteIds.includes('augmentin-1g'));
+
+    // Unpinning all favorites explicitly persists as [] (does not re-seed defaults)
+    const clearedState = { ...initial, favoriteIds: [] };
+    savePharmacyData(clearedState, emptyStorage);
+    const reloadedCleared = loadPharmacyData(emptyStorage);
+    assert.deepEqual(reloadedCleared.favoriteIds, []);
+
+    // Pinning custom favorites persists and exports/imports cleanly
+    const customFavState = {
+      ...initial,
+      favoriteIds: ['doliprane-1000', 'flagyl-500'],
+    };
+    savePharmacyData(customFavState, emptyStorage);
+    const reloadedFavs = loadPharmacyData(emptyStorage);
+    assert.deepEqual(reloadedFavs.favoriteIds, ['doliprane-1000', 'flagyl-500']);
+
+    const exported = exportPharmacyJson(reloadedFavs);
+    const parsed = parseAndValidatePharmacyImport(exported);
+    assert.equal(parsed.ok, true);
+    if (parsed.ok) {
+      assert.deepEqual(parsed.data.favoriteIds, ['doliprane-1000', 'flagyl-500']);
+      const replaced = mergePharmacyData(clearedState, parsed.data, 'replace');
+      assert.deepEqual(replaced.favoriteIds, ['doliprane-1000', 'flagyl-500']);
+
+      const merged = mergePharmacyData(
+        { ...initial, favoriteIds: ['smecta-3g'] },
+        parsed.data,
+        'merge'
+      );
+      assert.deepEqual(merged.favoriteIds, ['smecta-3g', 'doliprane-1000', 'flagyl-500']);
     }
   });
 });

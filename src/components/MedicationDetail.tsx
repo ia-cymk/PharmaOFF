@@ -17,6 +17,7 @@ import {
   MessageSquareText,
   ShieldAlert,
   Snowflake,
+  Star,
   Thermometer,
   Trash2,
   Utensils,
@@ -34,6 +35,8 @@ interface MedicationDetailContentProps {
   zone: Zone;
   medications: Medication[];
   zonesById: Record<string, Zone>;
+  isFavorite?: boolean;
+  onToggleFavorite?: (medicationId: string) => void;
   onSelectMedication?: (medication: Medication) => void;
   onViewOnPlan?: (medication: Medication) => void;
   onViewIn3D?: (medication: Medication) => void;
@@ -60,6 +63,8 @@ export function MedicationDetailContent({
   zone,
   medications,
   zonesById,
+  isFavorite = false,
+  onToggleFavorite,
   onSelectMedication,
   onViewOnPlan,
   onViewIn3D,
@@ -116,16 +121,45 @@ export function MedicationDetailContent({
             </p>
           </div>
 
-          {showCloseButton && onClose && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fermer la fiche"
-              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-[#F6F7F9] text-slate-700 transition-colors hover:bg-slate-200/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <X className="h-5 w-5" aria-hidden="true" />
-            </button>
-          )}
+          <div className="flex shrink-0 items-center gap-2">
+            {onToggleFavorite && (
+              <button
+                type="button"
+                onClick={() => onToggleFavorite(medication.id)}
+                aria-pressed={isFavorite}
+                aria-label={
+                  isFavorite
+                    ? `Retirer ${medication.nomCommercial} des favoris comptoir`
+                    : `Épingler ${medication.nomCommercial} en favori comptoir`
+                }
+                title={
+                  isFavorite ? 'Retirer des favoris comptoir' : 'Épingler en favori comptoir'
+                }
+                data-testid={`med-detail-favorite-${medication.id}`}
+                className={`inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border transition-colors active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] ${
+                  isFavorite
+                    ? 'border-amber-300 bg-amber-50 text-amber-500 hover:bg-amber-100/80 dark:border-amber-500/40 dark:bg-amber-950/50 dark:text-amber-400 dark:hover:bg-amber-950/80'
+                    : 'border-slate-200 bg-[#F6F7F9] text-slate-400 hover:border-amber-300 hover:bg-amber-50/50 hover:text-amber-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:border-amber-500/40 dark:hover:text-amber-400'
+                }`}
+              >
+                <Star
+                  className={`h-5 w-5 ${isFavorite ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
+
+            {showCloseButton && onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fermer la fiche"
+                className="inline-flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-[#F6F7F9] text-slate-700 transition-colors hover:bg-slate-200/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#047857] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Utility / Map Actions */}
@@ -572,6 +606,8 @@ interface MobileMedicationSheetProps {
   zone: Zone | null;
   medications: Medication[];
   zonesById: Record<string, Zone>;
+  isFavorite?: boolean;
+  onToggleFavorite?: (medicationId: string) => void;
   onSelectMedication?: (medication: Medication) => void;
   onViewOnPlan?: (medication: Medication) => void;
   onViewIn3D?: (medication: Medication) => void;
@@ -586,6 +622,8 @@ export function MobileMedicationSheet({
   zone,
   medications,
   zonesById,
+  isFavorite = false,
+  onToggleFavorite,
   onSelectMedication,
   onViewOnPlan,
   onViewIn3D,
@@ -627,6 +665,8 @@ export function MobileMedicationSheet({
             zone={zone}
             medications={medications}
             zonesById={zonesById}
+            isFavorite={isFavorite}
+            onToggleFavorite={onToggleFavorite}
             onSelectMedication={onSelectMedication}
             onViewOnPlan={onViewOnPlan}
             onViewIn3D={onViewIn3D}

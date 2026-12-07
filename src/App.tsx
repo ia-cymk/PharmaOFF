@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Clock, Plus } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Box, Clock, MapPin, Plus, Star } from 'lucide-react';
 import type { Medication, Zone } from './data/pharmacyData';
 import { COUNTER_MOTIVES } from './data/counselingData';
 import { searchMedications } from './utils/fuzzySearch';
@@ -62,12 +62,26 @@ function loadRecentMedIds(): string[] {
   }
 }
 
+function isTextFieldActive(target?: EventTarget | null): boolean {
+  const el =
+    target instanceof HTMLElement
+      ? target
+      : typeof document !== 'undefined'
+      ? document.activeElement
+      : null;
+  if (!(el instanceof HTMLElement)) return false;
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  return Boolean(el.closest('[contenteditable="true"]'));
+}
+
 export default function App() {
   const [pharmacyData, setPharmacyData] = useState<PharmacyStateData>(() =>
     loadPharmacyData()
   );
 
-  const { pharmacyName, zones, medications, layout3d } = pharmacyData;
+  const { pharmacyName, zones, medications, layout3d, favoriteIds } = pharmacyData;
 
   const [activeTab, setActiveTab] = useState<AppTab>('search');
   const [planViewMode, setPlanViewMode] = useState<PlanViewMode>('2d');
@@ -198,47 +212,6 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Global keyboard shortcuts: '/' focuses search, 'Escape' closes modals or clears query
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        if (isMedFormOpen) {
-          setIsMedFormOpen(false);
-          return;
-        }
-        if (isZoneFormOpen) {
-          setIsZoneFormOpen(false);
-          return;
-        }
-        if (sheetMed) {
-          setSheetMed(null);
-          return;
-        }
-        if (activeTab === 'search' && query) {
-          setQuery('');
-          setFallbackZoneId(null);
-          setOverrideDesktopMed(null);
-        }
-        return;
-      }
-
-      if (
-        event.key === '/' &&
-        activeTab === 'search' &&
-        !isMedFormOpen &&
-        !isZoneFormOpen &&
-        document.activeElement?.tagName !== 'INPUT' &&
-        document.activeElement?.tagName !== 'TEXTAREA'
-      ) {
-        event.preventDefault();
-        searchInputRef.current?.focus();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeTab, isMedFormOpen, isZoneFormOpen, sheetMed, query]);
-
   const sortedZones = useMemo(
     () => [...zones].sort((a, b) => a.ordre - b.ordre),
     [zones]
@@ -252,6 +225,16 @@ export default function App() {
   const medicationsById = useMemo(
     () => Object.fromEntries(medications.map((m) => [m.id, m])),
     [medications]
+  );
+
+  const favoriteIdsSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const favoriteMedications = useMemo(
+    () =>
+      favoriteIds
+        .map((id) => medicationsById[id])
+        .filter((m): m is Medication => Boolean(m)),
+    [favoriteIds, medicationsById]
   );
 
   // Precompute medication counts per zone
@@ -274,18 +257,24 @@ export default function App() {
     return searchMedications(medications, query, 'all').length > 0;
   }, [medications, activeZoneId, matches.length, query]);
 
+  const activeMatchIndex = useMemo(() => {
+    if (matches.length === 0) return -1;
+    const idx = matches.findIndex((m) => m.medication.id === selectedMedId);
+    return idx >= 0 ? idx : 0;
+  }, [matches, selectedMedId]);
+
   // Active medication for desktop side panel
   const activeDesktopMed: Medication | null = useMemo(() => {
     if (overrideDesktopMed) {
       return medicationsById[overrideDesktopMed.id] ?? null;
     }
-    if (matches.length === 0) return null;
-    const found = matches.find((m) => m.medication.id === selectedMedId);
-    return found ? found.medication : matches[0].medication;
-  }, [matches, overrideDesktopMed, selectedMedId, medicationsById]);
+    if (activeMatchIndex < 0) return null;
+    return matches[activeMatchIndex]?.medication ?? null;
+  }, [matches, activeMatchIndex, overrideDesktopMed, medicationsById]);
 
   const handleQueryChange = (value: string) => {
     setQuery(value);
+    setSelectedMedId('');
     setOverrideDesktopMed(null);
     if (!value.trim()) {
       setFallbackZoneId(null);
@@ -294,6 +283,7 @@ export default function App() {
 
   const handleClearSearch = () => {
     setQuery('');
+    setSelectedMedId('');
     setFallbackZoneId(null);
     setOverrideDesktopMed(null);
     searchInputRef.current?.focus();
@@ -314,6 +304,18 @@ export default function App() {
     );
   };
 
+  const handleToggleFavorite = (medicationId: string) => {
+    setPharmacyData((curr) => {
+      const exists = curr.favoriteIds.includes(medicationId);
+      return {
+        ...curr,
+        favoriteIds: exists
+          ? curr.favoriteIds.filter((id) => id !== medicationId)
+          : [...curr.favoriteIds, medicationId],
+      };
+    });
+  };
+
   const handleSelectMedication = (medication: Medication) => {
     setSelectedMedId(medication.id);
     setOverrideDesktopMed(null);
@@ -322,6 +324,169 @@ export default function App() {
       setSheetMed(medication);
     }
   };
+
+  const handleOpenFavoriteCounseling = (medication: Medication) => {
+    setSelectedMedId(medication.id);
+    setOverrideDesktopMed(medication);
+    recordRecentMedication(medication.id);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSheetMed(medication);
+    }
+  };
+
+  const moveSearchSelection = (delta: 1 | -1) => {
+    if (matches.length === 0) return;
+    const baseIndex = activeMatchIndex >= 0 ? activeMatchIndex : 0;
+    const nextIndex = Math.max(0, Math.min(matches.length - 1, baseIndex + delta));
+    const nextMed = matches[nextIndex]?.medication;
+    if (!nextMed) return;
+    setSelectedMedId(nextMed.id);
+    setOverrideDesktopMed(null);
+    const cardEl = document.querySelector(`[data-med-id="${nextMed.id}"]`);
+    if (cardEl instanceof HTMLElement) {
+      cardEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  };
+
+  const openHighlightedSearchResult = () => {
+    if (matches.length === 0) return;
+    const targetMed =
+      (activeMatchIndex >= 0 ? matches[activeMatchIndex]?.medication : undefined) ??
+      matches[0]?.medication;
+    if (!targetMed) return;
+    handleSelectMedication(targetMed);
+    searchInputRef.current?.blur();
+  };
+
+  const handleSearchInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveSearchSelection(1);
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveSearchSelection(-1);
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (matches.length > 0) {
+        event.preventDefault();
+        openHighlightedSearchResult();
+      }
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (query) {
+        setQuery('');
+        setSelectedMedId('');
+        setFallbackZoneId(null);
+        setOverrideDesktopMed(null);
+      } else {
+        searchInputRef.current?.blur();
+      }
+    }
+  };
+
+  // Global keyboard shortcuts: Ctrl+K / Cmd+K & '/' focus search, 'Escape' closes modals or clears query, arrows/Enter navigate results
+  useEffect(() => {
+    const focusActiveSearchBar = () => {
+      if (sheetMed) setSheetMed(null);
+      if (activeTab === 'plan' && planViewMode === '3d') {
+        const map3dSearch = document.getElementById('pharmacy-3d-quick-search');
+        if (map3dSearch instanceof HTMLInputElement) {
+          map3dSearch.focus();
+        }
+        return;
+      }
+      if (activeTab === 'search') {
+        searchInputRef.current?.focus();
+        return;
+      }
+      setActiveTab('search');
+      window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        if (isMedFormOpen || isZoneFormOpen) return;
+        event.preventDefault();
+        focusActiveSearchBar();
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (isMedFormOpen) {
+          setIsMedFormOpen(false);
+          return;
+        }
+        if (isZoneFormOpen) {
+          setIsZoneFormOpen(false);
+          return;
+        }
+        if (sheetMed) {
+          setSheetMed(null);
+          return;
+        }
+        if (activeTab === 'search' && query) {
+          setQuery('');
+          setSelectedMedId('');
+          setFallbackZoneId(null);
+          setOverrideDesktopMed(null);
+        }
+        return;
+      }
+
+      if (
+        event.key === '/' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !isMedFormOpen &&
+        !isZoneFormOpen &&
+        !isTextFieldActive(event.target)
+      ) {
+        event.preventDefault();
+        focusActiveSearchBar();
+        return;
+      }
+
+      if (
+        activeTab === 'search' &&
+        !isMedFormOpen &&
+        !isZoneFormOpen &&
+        !sheetMed &&
+        !isTextFieldActive(event.target)
+      ) {
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          moveSearchSelection(1);
+          return;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          moveSearchSelection(-1);
+          return;
+        }
+        if (
+          event.key === 'Enter' &&
+          !(event.target instanceof HTMLButtonElement) &&
+          !(event.target instanceof HTMLAnchorElement) &&
+          matches.length > 0
+        ) {
+          event.preventDefault();
+          openHighlightedSearchResult();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  });
 
   const handleSelectEquivalentOnDesktop = (medication: Medication) => {
     setSelectedMedId(medication.id);
@@ -501,6 +666,7 @@ export default function App() {
     setPharmacyData((curr) => ({
       ...curr,
       medications: curr.medications.filter((m) => m.id !== medicationId),
+      favoriteIds: curr.favoriteIds.filter((id) => id !== medicationId),
     }));
     if (sheetMed?.id === medicationId) setSheetMed(null);
     if (overrideDesktopMed?.id === medicationId) setOverrideDesktopMed(null);
@@ -557,6 +723,7 @@ export default function App() {
       zones: result.zones,
       medications: result.medications,
       layout3d: result.layout3d,
+      favoriteIds: result.favoriteIds,
     });
     setActiveZoneId('all');
     setOverrideDesktopMed(null);
@@ -595,6 +762,7 @@ export default function App() {
         query={query}
         onQueryChange={handleQueryChange}
         onClear={handleClearSearch}
+        onSearchKeyDown={handleSearchInputKeyDown}
         inputRef={searchInputRef}
         isDark={isDark}
         onToggleDark={() => setIsDark((prev) => !prev)}
@@ -607,6 +775,7 @@ export default function App() {
             activeZoneId={activeZoneId}
             onSelectZone={(zoneId) => {
               setActiveZoneId(zoneId);
+              setSelectedMedId('');
               setFallbackZoneId(null);
               setOverrideDesktopMed(null);
             }}
@@ -615,6 +784,56 @@ export default function App() {
           />
 
           <main className="mx-auto max-w-6xl px-4 pt-2.5 sm:px-6">
+            {/* Compact "Favoris comptoir" Horizontal Scrollable Row (when search input is empty) */}
+            {!query.trim() && favoriteMedications.length > 0 && (
+              <div
+                aria-label="Favoris comptoir"
+                data-testid="counter-favorites-bar"
+                className="no-scrollbar mb-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+              >
+                <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-bold tracking-tight text-amber-700 dark:text-amber-400">
+                  <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  <span>Favoris comptoir :</span>
+                </span>
+                {favoriteMedications.map((med) => {
+                  const z = zonesById[med.zoneId];
+                  return (
+                    <div
+                      key={`fav-${med.id}`}
+                      data-testid={`favorite-chip-${med.id}`}
+                      className="inline-flex min-h-[40px] shrink-0 items-stretch overflow-hidden rounded-xl border border-slate-200/90 bg-white transition-colors hover:border-slate-300 dark:border-slate-700 dark:bg-[#121A26] dark:hover:border-slate-600"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleOpenFavoriteCounseling(med)}
+                        aria-label={`Ouvrir la fiche conseil de ${med.nomCommercial}`}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 pl-2.5 pr-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#047857] dark:text-slate-100 dark:hover:bg-slate-800/70"
+                      >
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-xs"
+                          style={{ backgroundColor: z?.couleur ?? '#047857' }}
+                          aria-hidden="true"
+                        />
+                        <span className="max-w-[130px] truncate whitespace-nowrap">
+                          {med.nomCommercial}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleViewIn3D(med)}
+                        aria-label={`Localiser ${med.nomCommercial} en 3D`}
+                        title="Localiser en 3D"
+                        data-testid={`favorite-chip-3d-${med.id}`}
+                        className="inline-flex min-h-[40px] min-w-[36px] items-center justify-center border-l border-slate-100 px-1.5 text-[#047857] transition-colors hover:bg-emerald-50 active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#047857] dark:border-slate-800 dark:text-emerald-400 dark:hover:bg-emerald-950/60"
+                      >
+                        <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Horizontal "Récents" Chips Bar (Last 5 localized medications -> 1-tap 3D) */}
             {recentMedications.length > 0 && (
               <div
@@ -713,8 +932,10 @@ export default function App() {
                         medication={medication}
                         zone={zone}
                         isSelected={activeDesktopMed?.id === medication.id}
+                        isFavorite={favoriteIdsSet.has(medication.id)}
                         onSelect={handleSelectMedication}
                         onViewIn3D={handleViewIn3D}
+                        onToggleFavorite={handleToggleFavorite}
                       />
                     );
                   })}
@@ -730,6 +951,8 @@ export default function App() {
                       zone={zonesById[activeDesktopMed.zoneId]}
                       medications={medications}
                       zonesById={zonesById}
+                      isFavorite={favoriteIdsSet.has(activeDesktopMed.id)}
+                      onToggleFavorite={handleToggleFavorite}
                       onSelectMedication={handleSelectEquivalentOnDesktop}
                       onViewOnPlan={handleViewOnPlan}
                       onViewIn3D={handleViewIn3D}
@@ -806,6 +1029,7 @@ export default function App() {
             zones={sortedZones}
             medications={medications}
             layout3d={layout3d}
+            favoriteIds={favoriteIds}
             countsByZone={countsByZone}
             syncCode={syncCode}
             isCloudConfigured={cloudConfigured}
@@ -867,6 +1091,8 @@ export default function App() {
         zone={sheetMed ? zonesById[sheetMed.zoneId] ?? sortedZones[0] ?? null : null}
         medications={medications}
         zonesById={zonesById}
+        isFavorite={sheetMed ? favoriteIdsSet.has(sheetMed.id) : false}
+        onToggleFavorite={handleToggleFavorite}
         onSelectMedication={(med) => setSheetMed(med)}
         onViewOnPlan={handleViewOnPlan}
         onViewIn3D={handleViewIn3D}
